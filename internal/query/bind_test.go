@@ -47,7 +47,7 @@ func testCatalog(tb testing.TB) Catalog {
 				types.Column{Name: "total", Type: types.Float},
 			)},
 		},
-		indexes: map[string]bool{"people_id": true},
+		indexes: map[string]bool{"people_id": true, "taken_pkey": true},
 	}
 }
 
@@ -187,6 +187,8 @@ func TestBindUpdateAndDelete(t *testing.T) {
 
 func TestBindDDL(t *testing.T) {
 	ct := bindOK(t, "CREATE TABLE t (a INT PRIMARY KEY, b TEXT NOT NULL, c FLOAT)").(*CreateTable)
+	bindOK(t, "CREATE TABLE taken (a INT)")                                   // no key, so no index name is needed
+	bindOK(t, "CREATE TABLE "+strings.Repeat("a", 59)+" (a INT PRIMARY KEY)") // 59 + "_pkey" is exactly 64
 	assert.Equal(t, "t", ct.Name)
 	assert.Equal(t, 0, ct.PrimaryKey)
 	assert.Equal(t, []types.Column{
@@ -272,6 +274,8 @@ func TestBindErrors(t *testing.T) {
 		{"CREATE UNIQUE INDEX ix ON people (nope)", 1, 35, `column "nope" does not exist in table "people"`},
 		{"CREATE UNIQUE INDEX ix ON people (name)", 1, 35, `only INT columns can be indexed, "name" is TEXT`},
 		{"CREATE UNIQUE INDEX people_id ON people (id)", 1, 21, `index "people_id" already exists`},
+		{"CREATE TABLE taken (a INT PRIMARY KEY)", 1, 14, `the primary key of "taken" needs the index name "taken_pkey"`},
+		{"CREATE TABLE " + strings.Repeat("a", 60) + " (a INT PRIMARY KEY)", 1, 14, "is too long"},
 		{"DROP INDEX nope", 1, 12, `index "nope" does not exist`},
 	}
 	for _, tc := range tests {

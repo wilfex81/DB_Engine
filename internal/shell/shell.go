@@ -1,5 +1,5 @@
 // Package shell is the interactive part of the command line client: it reads
-// SQL and dot commands, runs them on a database, and draws the result. It
+// SQL and dot commands, runs them on a database, and draws the results. It
 // takes plain readers and writers, so it can be tested without a terminal.
 package shell
 
@@ -48,11 +48,11 @@ func New(db *dbengine.DB, out, errOut io.Writer) *Shell {
 }
 
 // Run reads lines from in until the end of input or .quit. With interactive
-// Set, it prints a prompt before every line. An error in a statement is
+// set, it prints a prompt before every line. An error in a statement is
 // printed, and the session goes on.
 func (s *Shell) Run(in io.Reader, interactive bool) {
 	r := bufio.NewReader(in)
-	var buf strings.Builder // a statement that is not finished yet.
+	var buf strings.Builder // a statement that is not finished yet
 
 	for !s.quit {
 		if interactive {
@@ -73,13 +73,14 @@ func (s *Shell) Run(in io.Reader, interactive bool) {
 				s.dot(trimmed)
 			default:
 				buf.WriteString(line)
-				// Only a line with a semicolon can finish a statetment.
+				// Only a line with a semicolon can finish a statement.
 				if strings.Contains(line, ";") && statementEnd(buf.String()) {
 					s.RunScript(buf.String())
 					buf.Reset()
 				}
 			}
 		}
+
 		if err != nil {
 			if buf.Len() > 0 && !s.quit {
 				s.RunScript(buf.String()) // input that ends without a semicolon still runs
@@ -94,7 +95,7 @@ func (s *Shell) Run(in io.Reader, interactive bool) {
 
 // statementEnd reports whether the text ends with a semicolon that is not
 // inside a string. An open string means the statement goes on. Any other
-// problem counts as the end, so that running it shows the error
+// problem counts as the end, so that running it shows the error.
 func statementEnd(text string) bool {
 	toks, err := sql.Lex(text)
 	if err != nil {
@@ -107,7 +108,7 @@ func statementEnd(text string) bool {
 	return len(toks) >= 2 && toks[len(toks)-2].Kind == sql.Semicolon
 }
 
-// RunScript runs the statement in src, printing every result and any error.
+// RunScript runs the statements in src, printing every result and any error.
 // It reports whether everything worked.
 func (s *Shell) RunScript(src string) bool {
 	start := time.Now()
@@ -213,7 +214,7 @@ func (s *Shell) schema(name string) {
 		found = true
 		fmt.Fprintf(s.out, "CREATE TABLE %s (\n", t.Name)
 		for i, c := range t.Columns {
-			def := " " + c.Name + " " + c.Type.String()
+			def := "  " + c.Name + " " + c.Type.String()
 			if c.NotNull {
 				def += " NOT NULL"
 			}

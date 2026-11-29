@@ -27,7 +27,7 @@ func position(err error) (sql.Pos, string, bool) {
 }
 
 // formatError shows an error and, when it has a position, the line of src it
-// points at with a caret under the column
+// points at with a caret under the column.
 func formatError(src string, err error) string {
 	pos, msg, ok := position(err)
 	if !ok {
@@ -38,8 +38,8 @@ func formatError(src string, err error) string {
 		return "error: " + msg
 	}
 
-	// a tab counts as one character in a position, so it is shown as one space.
-	runes := []rune(strings.ReplaceAll(strings.TrimRight(lines[pos.Line-1], "\r"), "\t", ""))
+	// a tab counts as one character in a position, so it is shown as one space
+	runes := []rune(strings.ReplaceAll(strings.TrimRight(lines[pos.Line-1], "\r"), "\t", " "))
 	col := pos.Col - 1
 
 	// a long line is cut to a window of 100 characters around the column

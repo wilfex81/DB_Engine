@@ -12,19 +12,19 @@ import (
 
 // Result is what a statement gives back.
 type Result struct {
-	// Tag says what was done, like "SELECT 3", "INSERT 2", or "CREATE TABLE".
+	// Tag says what was done, like "SELECT 3", "INSERT 2" or "CREATE TABLE".
 	Tag string
-	// Columns and Rows are set for a SELECT. Row is empty, never nil, when
+	// Columns and Rows are set for a SELECT. Rows is empty, never nil, when
 	// nothing matched.
 	Columns []Column
 	Rows    [][]types.Value
 	// RowsAffected is the number of rows that a SELECT returned, or that an
-	// INSERT, UPDATE, or DELETE handled.
+	// INSERT, UPDATE or DELETE handled.
 	RowsAffected int64
 }
 
 // PrimaryKeyIndexName is the name of the index that a PRIMARY KEY creates.
-func PrimaryKeyIndexName(table string) string { return table + "_pkey " }
+func PrimaryKeyIndexName(table string) string { return table + "_pkey" }
 
 // Exec runs one bound statement. It does no locking: the caller must keep
 // other statements away while it runs, and must bind the statement under the
@@ -68,7 +68,7 @@ func Exec(cat *catalog.Catalog, s Stmt, opts ...PlanOption) (*Result, error) {
 		}
 		return &Result{Tag: "DROP INDEX"}, nil
 	}
-	return nil, fmt.Errorf("query: cannot return a %T", s)
+	return nil, fmt.Errorf("query: cannot run a %T", s)
 }
 
 func counted(tag string, n int64, err error) (*Result, error) {
@@ -93,7 +93,7 @@ func execCreateTable(cat *catalog.Catalog, s *CreateTable) (*Result, error) {
 }
 
 // execCreateIndex makes the index and fills it from the rows that exist. The
-// rows are only read, and a reported key undoes the whole thing.
+// rows are only read, and a repeated key undoes the whole thing.
 func execCreateIndex(cat *catalog.Catalog, s *CreateIndex) (*Result, error) {
 	ix, err := cat.CreateIndex(s.Table, s.Name, s.Column)
 	if err != nil {
@@ -113,7 +113,7 @@ func execCreateIndex(cat *catalog.Catalog, s *CreateIndex) (*Result, error) {
 		if err := ix.Tree.Insert(v.Int(), rows.RID()); err != nil {
 			_ = cat.DropIndex(s.Name)
 			if errors.Is(err, index.ErrDuplicateKey) {
-				return nil, fmt.Errorf("%w: cannot create the unique index %q:  the column %q has the value %d more than once",
+				return nil, fmt.Errorf("%w: cannot create the unique index %q: the column %q has the value %d more than once",
 					ErrUniqueViolation, s.Name, s.Column, v.Int())
 			}
 			return nil, err

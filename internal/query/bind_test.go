@@ -186,9 +186,9 @@ func TestBindUpdateAndDelete(t *testing.T) {
 }
 
 func TestBindDDL(t *testing.T) {
-	ct := bindOK(t, "CREATE TABLE t (a INT PRIMARY KEY, b TEXT NOT NULL, c FLOAT)").(*CreateTable)
 	bindOK(t, "CREATE TABLE taken (a INT)")                                   // no key, so no index name is needed
 	bindOK(t, "CREATE TABLE "+strings.Repeat("a", 59)+" (a INT PRIMARY KEY)") // 59 + "_pkey" is exactly 64
+	ct := bindOK(t, "CREATE TABLE t (a INT PRIMARY KEY, b TEXT NOT NULL, c FLOAT)").(*CreateTable)
 	assert.Equal(t, "t", ct.Name)
 	assert.Equal(t, 0, ct.PrimaryKey)
 	assert.Equal(t, []types.Column{
@@ -202,6 +202,7 @@ func TestBindDDL(t *testing.T) {
 	assert.Equal(t, "DROP TABLE people", bindOK(t, "DROP TABLE PEOPLE").String(), "the catalog's spelling")
 	assert.Equal(t, "CREATE UNIQUE INDEX ix ON people (id)", bindOK(t, "create unique index ix on PEOPLE (ID)").String())
 	assert.Equal(t, "DROP INDEX people_id", bindOK(t, "DROP INDEX people_id").String())
+
 }
 
 func TestBindErrors(t *testing.T) {

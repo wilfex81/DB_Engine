@@ -10,7 +10,7 @@
 //	res, err := db.Exec("SELECT name FROM people WHERE id = 2")
 //	// res.Columns, res.Rows
 //
-// The engine never prints. A query returns its column names, types, and rows,
+// The engine never prints. A query returns its column names, types and rows,
 // so any front end (a terminal client, a web page) can draw them.
 package dbengine
 
@@ -57,20 +57,20 @@ type config struct {
 	autoFlush  bool
 }
 
-// Option changes how a database is opened
+// Option changes how a database is opened.
 type Option func(*config)
 
 // WithPoolSize sets how many 4 KiB pages are kept in memory. The default is
 // 1024, which is 4 MiB. The least is 8.
 func WithPoolSize(frames int) Option { return func(c *config) { c.poolFrames = frames } }
 
-// WithoutAutoFlush stops Exec from writing to disk after every statetment that
-// changes something. The data is much faster when pages are evicted, and at
+// WithoutAutoFlush stops Exec from writing to disk after every statement that
+// changes something. The data is then written when pages are evicted, and at
 // Close. A bulk load runs much faster this way, and a crash loses more.
 func WithoutAutoFlush() Option { return func(c *config) { c.autoFlush = false } }
 
 // DB is an open database file. It is safe for concurrent use: SELECT
-// statements run at the same time, and every other statement runs alone
+// statements run at the same time, and every other statement runs alone.
 type DB struct {
 	mu     sync.RWMutex
 	dm     *storage.DiskManager
@@ -80,15 +80,16 @@ type DB struct {
 	closed bool
 }
 
-// Open opens the databse file, or creates it if it does not exist.
+// Open opens the database file, or creates it if it does not exist.
 func Open(path string, opts ...Option) (*DB, error) {
 	cfg := config{poolFrames: 1024, autoFlush: true}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	if cfg.poolFrames < 8 {
-		return nil, fmt.Errorf("pagedb: a pool of %d pages is too small, the least is 8", cfg.poolFrames)
+		return nil, fmt.Errorf("dbengine: a pool of %d pages is too small, the least is 8", cfg.poolFrames)
 	}
+
 	dm, err := storage.OpenDiskManager(path)
 	if err != nil {
 		return nil, err
@@ -115,7 +116,7 @@ func Open(path string, opts ...Option) (*DB, error) {
 	return db, nil
 }
 
-// Close writes everything to disk and closes the file
+// Close writes everything to disk and closes the file.
 func (db *DB) Close() error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -134,7 +135,7 @@ func (db *DB) Close() error {
 //
 // Errors can be a *SyntaxError (the text is not SQL), a *BindError (a name or
 // a type is wrong), a *RuntimeError (division by zero, a number that does not
-// fit),or ErrUniqueViolation. The first three carry the position in src.
+// fit), or ErrUniqueViolation. The first three carry the position in src.
 func (db *DB) Exec(src string) (*Result, error) {
 	s, err := sql.ParseStatement(src)
 	if err != nil {
@@ -145,8 +146,8 @@ func (db *DB) Exec(src string) (*Result, error) {
 
 // ExecScript runs statements separated by semicolons, one after the other. The
 // whole script is parsed first, so a syntax error runs nothing. After that it
-// stops at the first statement that fails, and returns the result so far and
-// an error that means that names the statement.
+// stops at the first statement that fails, and returns the results so far and
+// an error that names the statement.
 func (db *DB) ExecScript(src string) ([]*Result, error) {
 	stmts, err := sql.ParseScript(src)
 	if err != nil {
@@ -176,6 +177,7 @@ func (db *DB) run(s sql.Stmt) (*Result, error) {
 	if db.closed {
 		return nil, ErrClosed
 	}
+
 	bound, err := query.Bind(query.NewCatalog(db.cat), s)
 	if err != nil {
 		return nil, err
@@ -240,7 +242,7 @@ type IndexInfo struct {
 	Column string
 }
 
-// Table lists every table with its column and indexes, sorted by name.
+// Tables lists every table with its columns and indexes, sorted by name.
 func (db *DB) Tables() ([]TableInfo, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()

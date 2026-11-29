@@ -1,9 +1,12 @@
 package dbengine
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,7 +91,7 @@ func TestSelectWithoutFrom(t *testing.T) {
 	db, _ := openTemp(t, WithoutAutoFlush())
 	res := mustExec(t, db, "SELECT 1 + 2 AS three, 'a' = 'a'")
 	assert.Equal(t, [][]Value{{iv(3), types.NewBool(true)}}, res.Rows)
-	assert.Equal(t, []Column{{Name: "three", Type: Int}, {Name: "?column", Type: Bool}}, res.Columns)
+	assert.Equal(t, []Column{{Name: "three", Type: Int}, {Name: "?column?", Type: Bool}}, res.Columns)
 }
 
 func TestPrimaryKey(t *testing.T) {
@@ -96,7 +99,7 @@ func TestPrimaryKey(t *testing.T) {
 	mustExec(t, db, "CREATE TABLE p (id INT PRIMARY KEY, name TEXT)")
 	mustExec(t, db, "INSERT INTO p VALUES (1, 'a')")
 
-	_, err := db.Exec("INSERT INTO p VALUES (1 'b')")
+	_, err := db.Exec("INSERT INTO p VALUES (1, 'b')")
 	assert.ErrorIs(t, err, ErrUniqueViolation)
 
 	var be *BindError
@@ -109,12 +112,12 @@ func TestPrimaryKey(t *testing.T) {
 
 	plan, err := db.Explain("SELECT * FROM p WHERE id = 1")
 	require.NoError(t, err)
-	assert.Contains(t, plan, "IndexScan p using p_pkey (id =1)")
+	assert.Contains(t, plan, "IndexScan p using p_pkey (id = 1)")
 
 	tables, err := db.Tables()
 	require.NoError(t, err)
 	require.Len(t, tables, 1)
-	assert.Equal(t, []IndexInfo{{Name: "p_key", Column: "id"}}, tables[0].Indexes)
+	assert.Equal(t, []IndexInfo{{Name: "p_pkey", Column: "id"}}, tables[0].Indexes)
 	assert.Equal(t, []ColumnInfo{{Name: "id", Type: Int, NotNull: true}, {Name: "name", Type: Text}}, tables[0].Columns)
 	checkAll(t, db)
 }
@@ -122,7 +125,7 @@ func TestPrimaryKey(t *testing.T) {
 func TestCreateUniqueIndex(t *testing.T) {
 	db, _ := openTemp(t, WithoutAutoFlush())
 	mustExec(t, db, "CREATE TABLE t (id INT, k INT)")
-	mustExec(t, db, "INSERT INTO t VALUES(1, 10), (2, 20)(3, NuLL), (4, NULL), (5, 50)")
+	mustExec(t, db, "INSERT INTO t VALUES (1, 10), (2, 20), (3, NULL), (4, NULL), (5, 50)")
 
 	res := mustExec(t, db, "CREATE UNIQUE INDEX t_k ON t (k)")
 	assert.Equal(t, "CREATE INDEX", res.Tag)
@@ -143,7 +146,7 @@ func TestCreateUniqueIndexOnRepeatedValuesFailsCleanly(t *testing.T) {
 	mustExec(t, db, "CREATE TABLE d (x INT)")
 	mustExec(t, db, "INSERT INTO d VALUES (1), (2), (1)")
 
-	_, err := db.Exec("CREATE UNIQUE INDEX d_x ON d (X)")
+	_, err := db.Exec("CREATE UNIQUE INDEX d_x ON d (x)")
 	assert.ErrorIs(t, err, ErrUniqueViolation)
 	assert.ErrorContains(t, err, "more than once")
 
@@ -151,9 +154,9 @@ func TestCreateUniqueIndexOnRepeatedValuesFailsCleanly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, tables[0].Indexes, "no half made index is left")
 
-	mustExec(t, db, "DELET FROM d WHERE x = 1")
+	mustExec(t, db, "DELETE FROM d WHERE x = 1")
 	mustExec(t, db, "INSERT INTO d VALUES (1)")
-	mustExec(t, db, "CREATE UNIQUE INDEX d_x ON d (X)") // the name is free, and the data is fine now
+	mustExec(t, db, "CREATE UNIQUE INDEX d_x ON d (x)") // the name is free, and the data is fine now
 	checkAll(t, db)
 }
 
@@ -164,15 +167,15 @@ func TestDrop(t *testing.T) {
 	mustExec(t, db, "DROP TABLE a")
 
 	var be *BindError
-	_, err := db.Exec("SELECT *FROM a")
+	_, err := db.Exec("SELECT * FROM a")
 	require.ErrorAs(t, err, &be)
 	assert.Contains(t, be.Msg, "does not exist")
 
-	mustExec(t, db, "CREATE TABLE a (x, TEXT)") // the name can be used again, with another shape
+	mustExec(t, db, "CREATE TABLE a (x TEXT)") // the name can be used again, with another shape
 	mustExec(t, db, "CREATE TABLE c (n INT)")
 	mustExec(t, db, "CREATE UNIQUE INDEX a_pkey ON c (n)") // and so can the name of its index
 	mustExec(t, db, "DROP INDEX a_pkey")
-	plan, err := db.Explain("SELECT * FROM a WHERE n = 1")
+	plan, err := db.Explain("SELECT * FROM c WHERE n = 1")
 	require.NoError(t, err)
 	assert.Contains(t, plan, "SeqScan c")
 
@@ -247,7 +250,8 @@ func TestDataSurvivesReopen(t *testing.T) {
 		values = append(values, fmt.Sprintf("(%d, 'person %d', %d)", i, i, 20+i%50))
 	}
 	mustExec(t, db, "INSERT INTO people VALUES "+strings.Join(values, ", "))
-	mustExec(t, db, "CREATE UNIQUE INDEX people_name_len ON people (age)") // this fails: ages repeat
+	_, err := db.Exec("CREATE UNIQUE INDEX people_age ON people (age)")
+	require.ErrorIs(t, err, ErrUniqueViolation) // ages repeat, and the failed index must not survive the restart
 	require.NoError(t, db.Close())
 
 	db2 := openAt(t, path)
@@ -262,3 +266,118 @@ func TestDataSurvivesReopen(t *testing.T) {
 	_, err = db2.Exec("INSERT INTO people VALUES (150, 'again', 1)")
 	assert.ErrorIs(t, err, ErrUniqueViolation, "the key survived the restart")
 }
+
+func TestEveryStatementIsOnDiskWhenItReturns(t *testing.T) {
+	db, path := openTemp(t) // auto flush is on, and the file is never closed in between
+	mustExec(t, db, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT)")
+	mustExec(t, db, "INSERT INTO t VALUES (1, 'a'), (2, 'b')")
+	mustExec(t, db, "UPDATE t SET v = 'changed' WHERE id = 2")
+	mustExec(t, db, "DELETE FROM t WHERE id = 1")
+
+	other := openAt(t, path) // a second reader of the same file sees all of it
+	defer other.Close()
+	assert.Equal(t, [][]Value{{iv(2), sv("changed")}}, mustExec(t, other, "SELECT id, v FROM t").Rows)
+}
+
+func TestClosedDatabase(t *testing.T) {
+	db, _ := openTemp(t)
+	require.NoError(t, db.Close())
+	_, err := db.Exec("SELECT 1")
+	assert.ErrorIs(t, err, ErrClosed)
+	_, err = db.ExecScript("SELECT 1")
+	assert.ErrorIs(t, err, ErrClosed)
+	_, err = db.Explain("SELECT 1")
+	assert.ErrorIs(t, err, ErrClosed)
+	_, err = db.Tables()
+	assert.ErrorIs(t, err, ErrClosed)
+	assert.ErrorIs(t, db.Close(), ErrClosed)
+}
+
+func TestOpenRejectsBadArgumentsAndFiles(t *testing.T) {
+	dir := t.TempDir()
+
+	_, err := Open(filepath.Join(dir, "a.db"), WithPoolSize(2))
+	assert.ErrorContains(t, err, "too small")
+
+	zeros := filepath.Join(dir, "zeros.db")
+	require.NoError(t, os.WriteFile(zeros, make([]byte, 4096), 0o644))
+	_, err = Open(zeros)
+	assert.Error(t, err, "a page of zeros is not a catalog")
+
+	cut := filepath.Join(dir, "cut.db")
+	require.NoError(t, os.WriteFile(cut, make([]byte, 100), 0o644))
+	_, err = Open(cut)
+	assert.Error(t, err, "a file that is not a whole number of pages is damaged")
+}
+
+func TestExplainOnlyForSelect(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	_, err := db.Explain("DELETE FROM t")
+	assert.ErrorContains(t, err, "SELECT")
+}
+
+func TestManyRowsInOneStatement(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE big (id INT PRIMARY KEY, n INT)")
+	var values []string
+	for i := 1; i <= 3000; i++ {
+		values = append(values, fmt.Sprintf("(%d, %d)", i, i*i%1000))
+	}
+	res := mustExec(t, db, "INSERT INTO big VALUES "+strings.Join(values, ", "))
+	assert.Equal(t, int64(3000), res.RowsAffected)
+	assert.Equal(t, [][]Value{{iv(1500)}}, mustExec(t, db, "SELECT id FROM big WHERE id = 1500").Rows)
+	assert.Equal(t, [][]Value{{iv(2999)}, {iv(3000)}}, mustExec(t, db, "SELECT id FROM big WHERE id > 2998").Rows)
+	checkAll(t, db)
+}
+
+// run with -race: writers insert while readers select
+func TestConcurrentUse(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE c (id INT PRIMARY KEY, w INT)")
+
+	stop := make(chan struct{})
+	var rwg sync.WaitGroup
+	for r := 0; r < 3; r++ {
+		rwg.Add(1)
+		go func() {
+			defer rwg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				res, err := db.Exec("SELECT id FROM c WHERE id >= 1000 AND id < 1100")
+				if !assert.NoError(t, err) {
+					return
+				}
+				prev := int64(-1)
+				for _, row := range res.Rows {
+					assert.Greater(t, row[0].Int(), prev, "an index range comes out in order")
+					prev = row[0].Int()
+				}
+			}
+		}()
+	}
+
+	const writers, each = 4, 100
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				_, err := db.Exec(fmt.Sprintf("INSERT INTO c VALUES (%d, %d)", w*1000+i, w))
+				assert.NoError(t, err)
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(stop)
+	rwg.Wait()
+
+	assert.Equal(t, "SELECT 400", mustExec(t, db, "SELECT id FROM c").Tag)
+	checkAll(t, db)
+}
+
+func TestUnusedImportGuard(t *testing.T) { _ = errors.New }

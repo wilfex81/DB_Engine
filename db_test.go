@@ -1,0 +1,264 @@
+package dbengine
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/wilfex81/DB_Engine/internal/query"
+	"github.com/wilfex81/DB_Engine/internal/types"
+)
+
+func iv(n int64) Value  { return types.NewInt(n) }
+func sv(s string) Value { return types.NewText(s) }
+func nullInt() Value    { return types.Null(types.Int) }
+
+func openAt(tb testing.TB, path string, opts ...Option) *DB {
+	tb.Helper()
+	db, err := Open(path, opts...)
+	require.NoError(tb, err)
+	return db
+}
+
+func openTemp(tb testing.TB, opts ...Option) (*DB, string) {
+	tb.Helper()
+	path := filepath.Join(tb.TempDir(), "test.db")
+	db := openAt(tb, path, opts...)
+	tb.Cleanup(func() { _ = db.Close() })
+	return db, path
+}
+
+func mustExec(tb testing.TB, db *DB, src string) *Result {
+	tb.Helper()
+	res, err := db.Exec(src)
+	require.NoError(tb, err, src)
+	return res
+}
+
+// checkAll verifies every index of every table against its rows.
+func checkAll(tb testing.TB, db *DB) {
+	tb.Helper()
+	for _, name := range db.cat.Tables() {
+		t, ok := db.cat.Table(name)
+		require.True(tb, ok)
+		require.NoError(tb, query.CheckTable(t), name)
+	}
+}
+
+func TestScript(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	results, err := db.ExecScript(`
+		CREATE TABLE people (id INT PRIMARY KEY, name TEXT NOT NULL, age INT);
+		INSERT INTO people VALUES (1, 'Ann', 30), (2, 'Bob', NULL), (3, 'Cy', 25);
+		SELECT name FROM people WHERE id = 2;
+		UPDATE people SET age = age + 1;
+		SELECT id, age FROM people ORDER BY age;
+		DELETE FROM people WHERE age IS NULL;
+		SELECT id FROM people ORDER BY id DESC;
+	`)
+	require.NoError(t, err)
+
+	var tags []string
+	for _, r := range results {
+		tags = append(tags, r.Tag)
+	}
+	assert.Equal(t, []string{"CREATE TABLE", "INSERT 3", "SELECT 1", "UPDATE 3", "SELECT 3", "DELETE 1", "SELECT 2"}, tags)
+
+	assert.Equal(t, [][]Value{{sv("Bob")}}, results[2].Rows)
+	assert.Equal(t, []Column{{Name: "id", Type: Int}, {Name: "age", Type: Int}}, results[4].Columns)
+	assert.Equal(t, [][]Value{{iv(3), iv(26)}, {iv(1), iv(31)}, {iv(2), nullInt()}}, results[4].Rows, "NULL sorts last")
+	assert.Equal(t, [][]Value{{iv(3)}, {iv(1)}}, results[6].Rows)
+	assert.Equal(t, int64(2), results[6].RowsAffected)
+	checkAll(t, db)
+}
+
+func TestEmptySelectHasEmptyRowsNotNil(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE t (a INT)")
+	res := mustExec(t, db, "SELECT a FROM t")
+	assert.NotNil(t, res.Rows)
+	assert.Empty(t, res.Rows)
+	assert.Equal(t, "SELECT 0", res.Tag)
+}
+
+func TestSelectWithoutFrom(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	res := mustExec(t, db, "SELECT 1 + 2 AS three, 'a' = 'a'")
+	assert.Equal(t, [][]Value{{iv(3), types.NewBool(true)}}, res.Rows)
+	assert.Equal(t, []Column{{Name: "three", Type: Int}, {Name: "?column", Type: Bool}}, res.Columns)
+}
+
+func TestPrimaryKey(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE p (id INT PRIMARY KEY, name TEXT)")
+	mustExec(t, db, "INSERT INTO p VALUES (1, 'a')")
+
+	_, err := db.Exec("INSERT INTO p VALUES (1 'b')")
+	assert.ErrorIs(t, err, ErrUniqueViolation)
+
+	var be *BindError
+	_, err = db.Exec("INSERT INTO p (name) VALUES ('c')")
+	require.ErrorAs(t, err, &be)
+	assert.Contains(t, be.Msg, "NOT NULL and needs a value", "PRIMARY KEY implies NOT NULL")
+	_, err = db.Exec("INSERT INTO p VALUES (NULL, 'c')")
+	require.ErrorAs(t, err, &be)
+	assert.Contains(t, be.Msg, "cannot be NULL")
+
+	plan, err := db.Explain("SELECT * FROM p WHERE id = 1")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "IndexScan p using p_pkey (id =1)")
+
+	tables, err := db.Tables()
+	require.NoError(t, err)
+	require.Len(t, tables, 1)
+	assert.Equal(t, []IndexInfo{{Name: "p_key", Column: "id"}}, tables[0].Indexes)
+	assert.Equal(t, []ColumnInfo{{Name: "id", Type: Int, NotNull: true}, {Name: "name", Type: Text}}, tables[0].Columns)
+	checkAll(t, db)
+}
+
+func TestCreateUniqueIndex(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE t (id INT, k INT)")
+	mustExec(t, db, "INSERT INTO t VALUES(1, 10), (2, 20)(3, NuLL), (4, NULL), (5, 50)")
+
+	res := mustExec(t, db, "CREATE UNIQUE INDEX t_k ON t (k)")
+	assert.Equal(t, "CREATE INDEX", res.Tag)
+	plan, err := db.Explain("SELECT id FROM t WHERE k = 20")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "using t_k (k = 20)")
+	assert.Equal(t, [][]Value{{iv(2)}}, mustExec(t, db, "SELECT id FROM t WHERE k = 20").Rows, "found through the index")
+	checkAll(t, db)
+
+	mustExec(t, db, "INSERT INTO t VALUES (6, NULL)") // NULL keys never clash
+	_, err = db.Exec("INSERT INTO t VALUES (7, 10)")
+	assert.ErrorIs(t, err, ErrUniqueViolation)
+	checkAll(t, db)
+}
+
+func TestCreateUniqueIndexOnRepeatedValuesFailsCleanly(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE d (x INT)")
+	mustExec(t, db, "INSERT INTO d VALUES (1), (2), (1)")
+
+	_, err := db.Exec("CREATE UNIQUE INDEX d_x ON d (X)")
+	assert.ErrorIs(t, err, ErrUniqueViolation)
+	assert.ErrorContains(t, err, "more than once")
+
+	tables, err := db.Tables()
+	require.NoError(t, err)
+	assert.Empty(t, tables[0].Indexes, "no half made index is left")
+
+	mustExec(t, db, "DELET FROM d WHERE x = 1")
+	mustExec(t, db, "INSERT INTO d VALUES (1)")
+	mustExec(t, db, "CREATE UNIQUE INDEX d_x ON d (X)") // the name is free, and the data is fine now
+	checkAll(t, db)
+}
+
+func TestDrop(t *testing.T) {
+	db, path := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE a (id INT PRIMARY KEY)")
+	mustExec(t, db, "INSERT INTO a VALUES (1)")
+	mustExec(t, db, "DROP TABLE a")
+
+	var be *BindError
+	_, err := db.Exec("SELECT *FROM a")
+	require.ErrorAs(t, err, &be)
+	assert.Contains(t, be.Msg, "does not exist")
+
+	mustExec(t, db, "CREATE TABLE a (x, TEXT)") // the name can be used again, with another shape
+	mustExec(t, db, "CREATE TABLE c (n INT)")
+	mustExec(t, db, "CREATE UNIQUE INDEX a_pkey ON c (n)") // and so can the name of its index
+	mustExec(t, db, "DROP INDEX a_pkey")
+	plan, err := db.Explain("SELECT * FROM a WHERE n = 1")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "SeqScan c")
+
+	require.NoError(t, db.Close())
+	db2 := openAt(t, path)
+	defer db2.Close()
+	tables, err := db2.Tables()
+	require.NoError(t, err)
+	require.Len(t, tables, 2)
+	assert.Equal(t, "a", tables[0].Name)
+	assert.Equal(t, []ColumnInfo{{Name: "x", Type: Text}}, tables[0].Columns)
+	assert.Empty(t, tables[1].Indexes)
+}
+
+func TestErrorsAreTyped(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE t (id INT PRIMARY KEY)")
+
+	var se *SyntaxError
+	_, err := db.Exec("SELEC 1")
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, 1, se.Pos.Line)
+
+	var be *BindError
+	_, err = db.Exec("SELECT nope FROM t")
+	require.ErrorAs(t, err, &be)
+	assert.Equal(t, 8, be.Pos.Col)
+
+	var re *RuntimeError
+	_, err = db.Exec("SELECT 1 / 0")
+	require.ErrorAs(t, err, &re)
+
+	_, err = db.Exec("SELECT 1; SELECT 2")
+	assert.ErrorContains(t, err, "expected one statement")
+	_, err = db.Exec("")
+	assert.ErrorContains(t, err, "expected a statement")
+}
+
+func TestScriptStopsAtTheFirstError(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	results, err := db.ExecScript(`
+		CREATE TABLE s (id INT PRIMARY KEY);
+		INSERT INTO s VALUES (1);
+		INSERT INTO s VALUES (1);
+		INSERT INTO s VALUES (2);
+	`)
+	assert.ErrorIs(t, err, ErrUniqueViolation)
+	assert.ErrorContains(t, err, "statement 3")
+	assert.Len(t, results, 2, "the results before the failure are returned")
+	assert.Equal(t, [][]Value{{iv(1)}}, mustExec(t, db, "SELECT id FROM s").Rows, "and the statement after it never ran")
+
+	// a script with a syntax error runs nothing at all
+	_, err = db.ExecScript("CREATE TABLE z (a INT); SELECT FROM")
+	var se *SyntaxError
+	require.ErrorAs(t, err, &se)
+	tables, err := db.Tables()
+	require.NoError(t, err)
+	assert.Len(t, tables, 1)
+
+	// an error position is a position in the script
+	_, err = db.ExecScript("SELECT 1;\nSELECT nope FROM s")
+	var be *BindError
+	require.ErrorAs(t, err, &be)
+	assert.Equal(t, 2, be.Pos.Line)
+}
+
+func TestDataSurvivesReopen(t *testing.T) {
+	db, path := openTemp(t)
+	mustExec(t, db, "CREATE TABLE people (id INT PRIMARY KEY, name TEXT NOT NULL, age INT)")
+	var values []string
+	for i := 1; i <= 300; i++ {
+		values = append(values, fmt.Sprintf("(%d, 'person %d', %d)", i, i, 20+i%50))
+	}
+	mustExec(t, db, "INSERT INTO people VALUES "+strings.Join(values, ", "))
+	mustExec(t, db, "CREATE UNIQUE INDEX people_name_len ON people (age)") // this fails: ages repeat
+	require.NoError(t, db.Close())
+
+	db2 := openAt(t, path)
+	defer db2.Close()
+	assert.Equal(t, [][]Value{{sv("person 150")}}, mustExec(t, db2, "SELECT name FROM people WHERE id = 150").Rows)
+	assert.Equal(t, "SELECT 300", mustExec(t, db2, "SELECT id FROM people").Tag)
+	plan, err := db2.Explain("SELECT * FROM people WHERE id = 5")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "people_pkey")
+	checkAll(t, db2)
+
+	_, err = db2.Exec("INSERT INTO people VALUES (150, 'again', 1)")
+	assert.ErrorIs(t, err, ErrUniqueViolation, "the key survived the restart")
+}

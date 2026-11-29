@@ -85,6 +85,15 @@ func (b *binder) createTable(s *sql.CreateTable) (Stmt, error) {
 		}
 		out.Columns[i] = col
 	}
+	if out.PrimaryKey >= 0 {
+		pk := PrimaryKeyIndexName(s.Name)
+		if len(pk) > maxNameLen {
+			return nil, errorf(s.NameAt, "the table name %q is too long : its primary key index %q would be longer than %d characters", s.Name, pk, maxNameLen)
+		}
+		if b.cat.HasIndex(pk) {
+			return nil, errorf(s.NameAt, "the primary key of %q needs the index name %q, which is already used", s.Name, pk)
+		}
+	}
 	return out, nil
 }
 

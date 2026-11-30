@@ -52,6 +52,7 @@ type Select struct {
 	Table   string
 	Items   []Item
 	Where   Expr
+	Agg     *Aggregation // set when the query groups or uses an aggregate function
 	OrderBy []OrderItem
 	Limit   *int64
 }
@@ -128,6 +129,13 @@ func (s *Select) String() string {
 	}
 	if s.Where != nil {
 		b.WriteString(" WHERE " + s.Where.String())
+	}
+	if s.Agg != nil && len(s.Agg.Keys) > 0 {
+		keys := make([]string, len(s.Agg.Keys))
+		for i, k := range s.Agg.Keys {
+			keys[i] = k.String()
+		}
+		b.WriteString(" GROUP BY " + strings.Join(keys, ", "))
 	}
 	if len(s.OrderBy) > 0 {
 		b.WriteString(" ORDER BY ")

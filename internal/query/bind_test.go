@@ -100,6 +100,20 @@ func TestBindSelect(t *testing.T) {
 		{"SELECT id FROM people ORDER BY score + 1", "SELECT id AS id FROM people ORDER BY (score + 1.0)"},
 		{"SELECT id AS name FROM people ORDER BY name", "SELECT id AS name FROM people ORDER BY id"},
 		{"SELECT id, id FROM people ORDER BY id", "SELECT id AS id, id AS id FROM people ORDER BY id"},
+
+		// aggregates
+		{"SELECT COUNT(*) FROM people", "SELECT count(*) AS count FROM people"},
+		{"SELECT count(id), sum(score), avg(id), min(name), max(active) FROM people",
+			"SELECT count(id) AS count, sum(score) AS sum, avg(id) AS avg, min(name) AS min, max(active) AS max FROM people"},
+		{"SELECT name, COUNT(*) FROM people GROUP BY name", "SELECT name AS name, count(*) AS count FROM people GROUP BY name"},
+		{"SELECT id + 1, COUNT(*) FROM people GROUP BY id + 1", "SELECT (id + 1) AS ?column?, count(*) AS count FROM people GROUP BY (id + 1)"},
+		{"SELECT (id + 1) * 2 FROM people GROUP BY id + 1", "SELECT ((id + 1) * 2) AS ?column? FROM people GROUP BY (id + 1)"},
+		{"SELECT id + 1.5 FROM people GROUP BY id", "SELECT (CAST(id AS FLOAT) + 1.5) AS ?column? FROM people GROUP BY id"},
+		{"SELECT COUNT(*) + 1, SUM(id) * 2 FROM people", "SELECT (count(*) + 1) AS ?column?, (sum(id) * 2) AS ?column? FROM people"},
+		{"SELECT name, COUNT(*) AS n FROM people GROUP BY 1 ORDER BY n DESC", "SELECT name AS name, count(*) AS n FROM people GROUP BY name ORDER BY count(*) DESC"},
+		{"SELECT name FROM people GROUP BY name ORDER BY COUNT(*)", "SELECT name AS name FROM people GROUP BY name ORDER BY count(*)"},
+		{"SELECT p.name, COUNT(p.id) FROM people p GROUP BY p.name", "SELECT name AS name, count(id) AS count FROM people GROUP BY name"},
+		{"SELECT SUM(id + 1.5) FROM people", "SELECT sum((CAST(id AS FLOAT) + 1.5)) AS sum FROM people"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.src, func(t *testing.T) {
@@ -121,6 +135,10 @@ func TestExpressionTypes(t *testing.T) {
 		{"NULL AND TRUE", types.Bool}, {"NOT NULL", types.Bool}, {"-NULL", types.Int}, {"NULL IS NULL", types.Bool},
 		{"1 IS NULL", types.Bool}, {"id", types.Int}, {"name", types.Text}, {"score", types.Float}, {"active", types.Bool},
 		{"id * score", types.Float}, {"-score", types.Float},
+
+		{"count(*)", types.Int}, {"count(name)", types.Int}, {"sum(id)", types.Int}, {"sum(score)", types.Float},
+		{"avg(id)", types.Float}, {"avg(score)", types.Float}, {"min(name)", types.Text}, {"max(active)", types.Bool},
+		{"max(id) - min(id)", types.Int}, {"count(NULL)", types.Int}, {"sum(NULL)", types.Int}, {"min(NULL)", types.Text},
 	}
 	for _, tc := range tests {
 		t.Run(tc.expr, func(t *testing.T) {
@@ -128,6 +146,26 @@ func TestExpressionTypes(t *testing.T) {
 			assert.Equal(t, tc.want, sel.Items[0].Expr.Type())
 		})
 	}
+}
+
+func TestBindAggregateStructure(t *testing.T) {
+	sel := bindOK(t, "SELECT name, COUNT(*), COUNT(*), SUM(id) FROM people GROUP BY name").(*Select)
+	require.NotNil(t, sel.Agg)
+	require.Len(t, sel.Agg.Keys, 1)
+	require.Len(t, sel.Agg.Aggs, 2, "the same aggregate is computed once")
+	assert.Equal(t, 0, sel.Items[0].Expr.(*ColRef).Pos, "keys come first")
+	assert.Equal(t, 1, sel.Items[1].Expr.(*ColRef).Pos)
+	assert.Equal(t, 1, sel.Items[2].Expr.(*ColRef).Pos)
+	assert.Equal(t, 2, sel.Items[3].Expr.(*ColRef).Pos)
+
+	assert.Nil(t, bindOK(t, "SELECT id FROM people").(*Select).Agg)
+
+	global := bindOK(t, "SELECT COUNT(*) FROM people").(*Select)
+	require.NotNil(t, global.Agg)
+	assert.Empty(t, global.Agg.Keys, "no GROUP BY is a single group")
+
+	dup := bindOK(t, "SELECT name FROM people GROUP BY name, name").(*Select)
+	assert.Len(t, dup.Agg.Keys, 1)
 }
 
 func TestBindSelectStructure(t *testing.T) {
@@ -229,15 +267,28 @@ func TestBindErrors(t *testing.T) {
 		{"SELECT name < 1 FROM people", 1, 13, "cannot compare TEXT with INT"},
 		{"SELECT id FROM people WHERE id", 1, 29, "WHERE must be a BOOL expression, found INT"},
 		{"SELECT id FROM people WHERE name", 1, 29, "WHERE must be a BOOL expression, found TEXT"},
-		{"SELECT count(*) FROM people", 1, 8, "functions are not supported yet"},
 		{"SELECT * FROM people JOIN orders ON TRUE", 1, 22, "JOIN is not supported yet"},
-		{"SELECT id FROM people GROUP BY id", 1, 32, "GROUP BY is not supported yet"},
 		{"SELECT id FROM people ORDER BY 9", 1, 32, "ORDER BY position 9 is not in the select list"},
 		{"SELECT id FROM people ORDER BY 0", 1, 32, "ORDER BY position 0 is not in the select list"},
 		{"SELECT 1 FROM people ORDER BY nope", 1, 31, `column "nope" does not exist`},
 		{"SELECT id AS a, name AS a FROM people ORDER BY a", 1, 48, `ORDER BY "a" is ambiguous`},
 		{"SELECT id\nFROM people\nWHERE nope = 1", 3, 7, `column "nope" does not exist`},
 		{"SELECT x", 1, 8, "the query has no FROM clause"},
+		{"SELECT nope(1)", 1, 8, `function "nope" does not exist`},
+		{"SELECT name, COUNT(*) FROM people", 1, 8, `column "name" must appear in the GROUP BY clause or be used in an aggregate function`},
+		{"SELECT id FROM people GROUP BY name", 1, 8, "must appear in the GROUP BY clause"},
+		{"SELECT name, id FROM people GROUP BY name", 1, 14, `column "id" must appear in the GROUP BY clause`},
+		{"SELECT * FROM people GROUP BY id", 1, 8, `column "name" must appear in the GROUP BY clause`},
+		{"SELECT id FROM people WHERE COUNT(*) > 1", 1, 29, "aggregate functions are not allowed in WHERE"},
+		{"SELECT id FROM people GROUP BY COUNT(*)", 1, 32, "aggregate functions are not allowed in GROUP BY"},
+		{"SELECT COUNT(*) FROM people GROUP BY 1", 1, 38, "aggregate functions are not allowed in GROUP BY"},
+		{"SELECT id FROM people GROUP BY 5", 1, 32, "GROUP BY position 5 is not in the select list"},
+		{"SELECT SUM(COUNT(*)) FROM people", 1, 12, "aggregate function calls cannot be nested"},
+		{"SELECT SUM(name) FROM people", 1, 12, "function sum needs a numeric argument, found TEXT"},
+		{"SELECT AVG(active) FROM people", 1, 12, "function avg needs a numeric argument, found BOOL"},
+		{"SELECT SUM(*) FROM people", 1, 8, "only count accepts *"},
+		{"SELECT COUNT() FROM people", 1, 8, "function count takes exactly one argument"},
+		{"SELECT COUNT(id, name) FROM people", 1, 8, "function count takes exactly one argument"},
 
 		// INSERT
 		{"INSERT INTO nope VALUES (1)", 1, 13, `table "nope" does not exist`},
@@ -250,8 +301,8 @@ func TestBindErrors(t *testing.T) {
 		{"INSERT INTO people (id) VALUES (1.5)", 1, 33, `cannot store FLOAT in INT column "id"`},
 		{"INSERT INTO people (id) VALUES (NULL)", 1, 33, `column "id" cannot be NULL`},
 		{"INSERT INTO people (id) VALUES (id)", 1, 33, "VALUES cannot refer to columns"},
-		{"INSERT INTO people (id) VALUES (count(*))", 1, 33, "functions are not supported yet"},
 		{"INSERT INTO people (id, active) VALUES (1, 1)", 1, 44, `cannot store INT in BOOL column "active"`},
+		{"INSERT INTO people (id) VALUES (count(*))", 1, 33, "aggregate functions are not allowed in VALUES"},
 
 		// UPDATE and DELETE
 		{"UPDATE nope SET a = 1", 1, 8, `table "nope" does not exist`},
@@ -261,8 +312,10 @@ func TestBindErrors(t *testing.T) {
 		{"UPDATE people SET id = NULL", 1, 24, `column "id" cannot be NULL`},
 		{"UPDATE people SET name = 1", 1, 26, `cannot store INT in TEXT column "name"`},
 		{"UPDATE people SET score = 1 WHERE name", 1, 35, "WHERE must be a BOOL expression, found TEXT"},
+		{"UPDATE people SET score = COUNT(*)", 1, 27, "aggregate functions are not allowed in UPDATE"},
 		{"DELETE FROM nope", 1, 13, `table "nope" does not exist`},
 		{"DELETE FROM people WHERE name", 1, 26, "WHERE must be a BOOL expression, found TEXT"},
+		{"DELETE FROM people WHERE COUNT(*) > 1", 1, 26, "aggregate functions are not allowed in DELETE"},
 
 		// DDL
 		{"CREATE TABLE people (a INT)", 1, 14, `table "people" already exists`},

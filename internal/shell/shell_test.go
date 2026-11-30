@@ -293,3 +293,11 @@ func TestRenderTable(t *testing.T) {
 		"(3 rows)\n"
 	assert.Equal(t, want, renderTable(cols, rows, "NULL"))
 }
+
+func TestAggregateInTheShell(t *testing.T) {
+	sh, out, _ := newShell(t)
+	feed(sh, peopleSetup)
+	out.Reset()
+	feed(sh, "SELECT COUNT(*) FROM people;\n")
+	assert.Equal(t, " count\n-------\n     2\n(1 row)\n", out.String())
+}

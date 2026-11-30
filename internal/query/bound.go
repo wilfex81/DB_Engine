@@ -28,6 +28,7 @@ type ColRef struct {
 	Pos  int
 	Name string
 	Typ  types.Type
+	At   sql.Pos // where the name was written, for errors about ir
 }
 
 // Cast turns an INT into a FLOAT. It is the only conversion there is.

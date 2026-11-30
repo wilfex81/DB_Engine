@@ -381,3 +381,25 @@ func TestConcurrentUse(t *testing.T) {
 }
 
 func TestUnusedImportGuard(t *testing.T) { _ = errors.New }
+
+func TestAggregates(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	mustExec(t, db, "CREATE TABLE sales (id INT PRIMARY KEY, region TEXT NOT NULL, amount FLOAT)")
+	mustExec(t, db, "INSERT INTO sales VALUES (1, 'east', 10.5), (2, 'west', 20), (3, 'east', 4.5), (4, 'west', NULL), (5, 'north', 7)")
+
+	q := "SELECT region, COUNT(*) AS orders, SUM(amount) AS total FROM sales GROUP BY region ORDER BY total DESC"
+	res := mustExec(t, db, q)
+	assert.Equal(t, []Column{{Name: "region", Type: Text}, {Name: "orders", Type: Int}, {Name: "total", Type: Float}}, res.Columns)
+	assert.Equal(t, [][]Value{
+		{sv("west"), iv(2), types.NewFloat(20)},
+		{sv("east"), iv(2), types.NewFloat(15)},
+		{sv("north"), iv(1), types.NewFloat(7)},
+	}, res.Rows)
+
+	plan, err := db.Explain(q)
+	require.NoError(t, err)
+	assert.Contains(t, plan, "HashAggregate by region: count(*), sum(amount)")
+
+	assert.Equal(t, [][]Value{{iv(5), types.NewFloat(42)}},
+		mustExec(t, db, "SELECT COUNT(*), SUM(amount) FROM sales").Rows)
+}

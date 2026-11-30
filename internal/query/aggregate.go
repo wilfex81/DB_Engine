@@ -441,7 +441,7 @@ func (a *sumIntAcc) add(v types.Value) error {
 	x := v.Int()
 	c := a.sum + x
 	if (x > 0 && c < a.sum) || (x < 0 && c > a.sum) {
-		return runtimeErrorf(a.at, "interger overflow")
+		return runtimeErrorf(a.at, "integer overflow")
 	}
 	a.sum, a.any = c, true
 	return nil

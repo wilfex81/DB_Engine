@@ -297,7 +297,7 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 		}
 		sc = &scope{name: info.Name, schema: info.Schema}
 		if s.From.Alias != "" {
-			sc.name = s.From.Name // the alias hides the real name
+			sc.name = s.From.Alias // the alias hides the real name
 		}
 		out.Table = info.Name
 	}

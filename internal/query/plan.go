@@ -64,6 +64,7 @@ func PlanSelect(cat *catalog.Catalog, sel *Select, opts ...PlanOption) (*Plan, e
 		o(p)
 	}
 
+	aggregating := sel.Agg != nil
 	conjuncts := splitAnd(sel.Where)
 	var root Operator
 	ordered := -1 // the column the source returns rows sorted by, or -1
@@ -74,11 +75,22 @@ func PlanSelect(cat *catalog.Catalog, sel *Select, opts ...PlanOption) (*Plan, e
 		if !ok {
 			return nil, fmt.Errorf("query: table %q does not exist", sel.Table)
 		}
-		root, conjuncts, ordered = p.access(t, conjuncts, sel)
+		accessFor := sel
+		if aggregating {
+			// ORDER BY and LIMIT apply to the groups, not to the rows of the table
+			accessFor = &Select{}
+		}
+		root, conjuncts, ordered = p.access(t, conjuncts, accessFor)
+	}
+	if aggregating {
+		ordered = -1
 	}
 
 	if cond := andAll(conjuncts); cond != nil {
 		root = &Filter{child: root, cond: cond}
+	}
+	if aggregating {
+		root = &HashAggregate{child: root, keys: sel.Agg.Keys, aggs: sel.Agg.Aggs}
 	}
 	if len(sel.OrderBy) > 0 && !sortedBy(sel.OrderBy, ordered) {
 		root = &Sort{child: root, keys: sel.OrderBy}

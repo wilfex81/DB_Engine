@@ -9,7 +9,11 @@ import (
 
 const maxNameLen = 64 // what the catalog accepts
 
-type binder struct{ cat Catalog }
+type binder struct {
+	cat   Catalog
+	noAgg string // when set, the claue that does not allow aggregate functions
+	inAgg bool   // true while binding the argument of an aggregate function
+}
 
 // Bind checks a parsed statement against the catalog and resolves it.
 func Bind(cat Catalog, s sql.Stmt) (Stmt, error) {
@@ -149,6 +153,7 @@ func (b *binder) dropIndex(s *sql.DropIndex) (Stmt, error) {
 // ---- INSERT, UPDATE, DELETE
 
 func (b *binder) insert(s *sql.Insert) (Stmt, error) {
+	b.noAgg = "VALUES"
 	info, err := b.table(s.Table, s.TableAt)
 	if err != nil {
 		return nil, err
@@ -228,6 +233,7 @@ func assign(e Expr, at sql.Pos, col types.Column) (Expr, error) {
 }
 
 func (b *binder) update(s *sql.Update) (Stmt, error) {
+	b.noAgg = "UPDATE"
 	info, err := b.table(s.Table, s.TableAt)
 	if err != nil {
 		return nil, err
@@ -263,6 +269,7 @@ func (b *binder) update(s *sql.Update) (Stmt, error) {
 }
 
 func (b *binder) delete(s *sql.Delete) (Stmt, error) {
+	b.noAgg = "DELETE"
 	info, err := b.table(s.Table, s.TableAt)
 	if err != nil {
 		return nil, err
@@ -276,13 +283,9 @@ func (b *binder) delete(s *sql.Delete) (Stmt, error) {
 }
 
 // ---- SELECT
-
 func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 	if len(s.Joins) > 0 {
 		return nil, errorf(s.Joins[0].At, "JOIN is not supported yet")
-	}
-	if len(s.GroupBy) > 0 {
-		return nil, errorf(s.GroupBy[0].Start(), "GROUP BY is not supported yet")
 	}
 
 	sc := &scope{why: "the query has no FROM clause"}
@@ -294,23 +297,23 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 		}
 		sc = &scope{name: info.Name, schema: info.Schema}
 		if s.From.Alias != "" {
-			sc.name = s.From.Alias // the alias hides the real name
+			sc.name = s.From.Name // the alias hides the real name
 		}
 		out.Table = info.Name
 	}
-
+	b.noAgg = ""
 	for _, it := range s.Items {
 		switch {
 		case it.Star:
 			if sc.schema == nil {
 				return nil, errorf(it.At, "SELECT * needs a FROM clause")
 			}
-			out.Items = append(out.Items, sc.allColumns()...)
+			out.Items = append(out.Items, sc.allColumns(it.At)...)
 		case it.TableStar != "":
 			if sc.schema == nil || !strings.EqualFold(it.TableStar, sc.name) {
 				return nil, errorf(it.At, "missing FROM-clause entry for table %q", it.TableStar)
 			}
-			out.Items = append(out.Items, sc.allColumns()...)
+			out.Items = append(out.Items, sc.allColumns(it.At)...)
 		default:
 			x, err := b.expr(it.Expr, sc)
 			if err != nil {
@@ -320,7 +323,9 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 			name := it.Alias
 			if name == "" {
 				name = "?column?"
-				if ref, ok := x.(*ColRef); ok {
+				if call, ok := it.Expr.(*sql.FuncCall); ok {
+					name = strings.ToLower(call.Name) // count, sum, ...
+				} else if ref, ok := x.(*ColRef); ok {
 					name = ref.Name
 				}
 			}
@@ -329,15 +334,45 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 	}
 
 	var err error
+	b.noAgg = "WHERE"
 	if out.Where, err = b.cond(s.Where, sc, "WHERE"); err != nil {
 		return nil, err
 	}
+
+	// A whole number in GROUP BY is a position in select list. Without
+	// this, GROUP BY 1 would quietly group by the constant 1.
+	b.noAgg = "GROUP BY"
+	var keys []Expr
+	for _, g := range s.GroupBy {
+		if lit, ok := g.(*sql.IntLiteral); ok {
+			if lit.Value < 1 || lit.Value > int64(len(out.Items)) {
+				return nil, errorf(lit.Start(), "GROUP BY position %d is not in the select list", lit.Value)
+			}
+			x := out.Items[lit.Value-1].Expr
+			if hasAggregate(x) {
+				return nil, errorf(lit.Start(), "aggregate functions are not allowed in GROUP BY")
+			}
+			keys = append(keys, x)
+			continue
+		}
+		x, err := b.expr(g, sc)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, defaultNull(x))
+	}
+	b.noAgg = ""
 	for _, o := range s.OrderBy {
 		x, err := b.orderExpr(o.Expr, sc, out.Items)
 		if err != nil {
 			return nil, err
 		}
 		out.OrderBy = append(out.OrderBy, OrderItem{Expr: x, Desc: o.Desc})
+	}
+	if len(keys) > 0 || anyAggregate(out) {
+		if err := groupSelect(out, keys); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -404,11 +439,11 @@ type scope struct {
 	why    string        // when there is no table, why columns are not allowed
 }
 
-func (sc *scope) allColumns() []Item {
+func (sc *scope) allColumns(at sql.Pos) []Item {
 	items := make([]Item, sc.schema.Len())
 	for i := range items {
 		c := sc.schema.Column(i)
-		items[i] = Item{Name: c.Name, Expr: &ColRef{Pos: i, Name: c.Name, Typ: c.Type}}
+		items[i] = Item{Name: c.Name, Expr: &ColRef{Pos: i, Name: c.Name, Typ: c.Type, At: at}}
 	}
 	return items
 }
@@ -425,7 +460,7 @@ func (sc *scope) resolve(ref *sql.ColumnRef) (Expr, error) {
 		return nil, errorf(ref.Start(), "column %q does not exist", ref.Name)
 	}
 	c := sc.schema.Column(i)
-	return &ColRef{Pos: i, Name: c.Name, Typ: c.Type}, nil
+	return &ColRef{Pos: i, Name: c.Name, Typ: c.Type, At: ref.Start()}, nil
 }
 
 // ---- expressions
@@ -461,7 +496,7 @@ func (b *binder) expr(e sql.Expr, sc *scope) (Expr, error) {
 		}
 		return &IsNull{X: x, Negated: e.Negated}, nil
 	case *sql.FuncCall:
-		return nil, errorf(e.Start(), "functions are not supported yet")
+		return b.call(e, sc)
 	}
 	return nil, errorf(e.Start(), "this kind of expression cannot be run")
 }

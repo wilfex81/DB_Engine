@@ -49,12 +49,22 @@ type OrderItem struct {
 // Select reads for one table, or from none when Table is empty. The
 // expressions of Items, Where and OrderBy all read the row of that table.
 type Select struct {
-	Table   string
+	Table   string // the first table,or "" when there is no FROM
+	Alias   string // the alias the query gave it, if any
+	Joins   []Join // the tables joined after it, in order
 	Items   []Item
 	Where   Expr
 	Agg     *Aggregation // set when the query groups or uses an aggregate function
 	OrderBy []OrderItem
 	Limit   *int64
+}
+
+// Join is one more table. On is written over the joined row of all the tables
+// so far, this one included
+type Join struct {
+	Table string
+	Alias string
+	On    Expr
 }
 
 type Assign struct {
@@ -126,6 +136,16 @@ func (s *Select) String() string {
 	}
 	if s.Table != "" {
 		b.WriteString(" FROM " + s.Table)
+		if len(s.Joins) > 0 && s.Alias != "" {
+			b.WriteString(" AS " + s.Alias)
+		}
+		for _, j := range s.Joins {
+			b.WriteString(" JOIN " + j.Table)
+			if j.Alias != "" {
+				b.WriteString(" AS " + j.Alias)
+			}
+			b.WriteString(" ON " + j.On.String())
+		}
 	}
 	if s.Where != nil {
 		b.WriteString(" WHERE " + s.Where.String())

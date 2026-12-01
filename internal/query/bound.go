@@ -28,7 +28,8 @@ type ColRef struct {
 	Pos  int
 	Name string
 	Typ  types.Type
-	At   sql.Pos // where the name was written, for errors about ir
+	At   sql.Pos // where the name was written, for errors about it
+	Qual string  // the table name or alias, set only when the query has more than one table
 }
 
 // Cast turns an INT into a FLOAT. It is the only conversion there is.
@@ -100,8 +101,14 @@ func (c *Const) String() string {
 	return c.Value.String()
 }
 
-func (c *ColRef) String() string { return c.Name }
-func (c *Cast) String() string   { return "CAST(" + c.X.String() + " AS " + c.To.String() + ")" }
+func (c *ColRef) String() string {
+	if c.Qual != "" {
+		return c.Qual + "." + c.Name
+	}
+	return c.Name
+}
+
+func (c *Cast) String() string { return "CAST(" + c.X.String() + " AS " + c.To.String() + ")" }
 
 func (e *Unary) String() string {
 	if e.Op == sql.OpNot {

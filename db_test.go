@@ -403,3 +403,28 @@ func TestAggregates(t *testing.T) {
 	assert.Equal(t, [][]Value{{iv(5), types.NewFloat(42)}},
 		mustExec(t, db, "SELECT COUNT(*), SUM(amount) FROM sales").Rows)
 }
+
+func TestJoins(t *testing.T) {
+	db, _ := openTemp(t, WithoutAutoFlush())
+	_, err := db.ExecScript(`
+		CREATE TABLE dept (id INT PRIMARY KEY, name TEXT NOT NULL);
+		CREATE TABLE emp (id INT PRIMARY KEY, name TEXT NOT NULL, dept_id INT);
+		INSERT INTO dept VALUES (1, 'Eng'), (2, 'Ops');
+		INSERT INTO emp VALUES (1, 'Ann', 1), (2, 'Bob', 2), (3, 'Cy', NULL);
+	`)
+	require.NoError(t, err)
+
+	q := "SELECT e.name, d.name AS dept FROM emp e JOIN dept d ON e.dept_id = d.id ORDER BY e.id"
+	res := mustExec(t, db, q)
+	assert.Equal(t, []Column{{Name: "name", Type: Text}, {Name: "dept", Type: Text}}, res.Columns)
+	assert.Equal(t, [][]Value{{sv("Ann"), sv("Eng")}, {sv("Bob"), sv("Ops")}}, res.Rows)
+
+	plan, err := db.Explain(q)
+	require.NoError(t, err)
+	assert.Contains(t, plan, "IndexNestedLoopJoin: e.dept_id = d.id (dept AS d using dept_pkey)")
+
+	var be *BindError
+	_, err = db.Exec("SELECT name FROM emp e JOIN dept d ON e.dept_id = d.id")
+	require.ErrorAs(t, err, &be)
+	assert.Contains(t, be.Msg, `column "name" is ambiguous (it exists in e and d)`)
+}

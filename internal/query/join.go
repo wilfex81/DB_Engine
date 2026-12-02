@@ -114,7 +114,7 @@ type IndexNestedLoopJoin struct {
 	ix          *catalog.Index
 	leftKey     Expr // over the left row
 	rightKey    Expr // only for describe: the indexed column of the right table
-	rightFilter Expr // over the right row, or nill
+	rightFilter Expr // over the right row, or nil
 	label       string
 }
 

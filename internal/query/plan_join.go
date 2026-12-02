@@ -10,7 +10,7 @@ import (
 	"github.com/wilfex81/DB_Engine/internal/types"
 )
 
-// scanLabel is how a plan names a table: "emp", or "emap As e"
+// scanLabel is how a plan names a table: "emp", or "emp AS e".
 func scanLabel(name, alias string) string {
 	if alias == "" || strings.EqualFold(alias, name) {
 		return name
@@ -64,7 +64,7 @@ func indexOnColumn(t *catalog.Table, pos int) *catalog.Index {
 
 type joinCond struct {
 	e    Expr
-	last int // the highest table it uses: where it can be checked  first
+	last int // the highest table it uses: where it can be checked first
 }
 
 // planJoins builds the plan of a query with joins. It returns the operator
@@ -92,13 +92,13 @@ func (p *planner) planJoins(cat *catalog.Catalog, sel *Select) (Operator, []Expr
 		off += widths[i]
 	}
 
-	// the set of tables an expression reads,as a bit mask
+	// the set of tables an expression reads, as a bit mask
 	maskOf := func(e Expr) uint64 {
 		var mask uint64
 		walkCols(e, func(c *ColRef) {
 			for i := range offsets {
 				if c.Pos >= offsets[i] && c.Pos < offsets[i]+widths[i] {
-					mask |= 1 << 1
+					mask |= 1 << i
 				}
 			}
 		})

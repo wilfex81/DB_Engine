@@ -114,6 +114,22 @@ func TestBindSelect(t *testing.T) {
 		{"SELECT name FROM people GROUP BY name ORDER BY COUNT(*)", "SELECT name AS name FROM people GROUP BY name ORDER BY count(*)"},
 		{"SELECT p.name, COUNT(p.id) FROM people p GROUP BY p.name", "SELECT name AS name, count(id) AS count FROM people GROUP BY name"},
 		{"SELECT SUM(id + 1.5) FROM people", "SELECT sum((CAST(id AS FLOAT) + 1.5)) AS sum FROM people"},
+
+		// joins
+		{"SELECT p.name, o.total FROM people p JOIN orders o ON p.id = o.order_id",
+			"SELECT p.name AS name, o.total AS total FROM people AS p JOIN orders AS o ON (p.id = o.order_id)"},
+		{"SELECT * FROM people p JOIN orders o ON TRUE",
+			"SELECT p.id AS id, p.name AS name, p.score AS score, p.active AS active, o.order_id AS order_id, o.total AS total FROM people AS p JOIN orders AS o ON TRUE"},
+		{"SELECT o.* FROM people p JOIN orders o ON TRUE",
+			"SELECT o.order_id AS order_id, o.total AS total FROM people AS p JOIN orders AS o ON TRUE"},
+		{"SELECT name, total FROM people JOIN orders ON TRUE",
+			"SELECT people.name AS name, orders.total AS total FROM people JOIN orders ON TRUE"},
+		{"SELECT 1 FROM people p JOIN orders o ON p.id < o.order_id AND o.total > 1",
+			"SELECT 1 AS ?column? FROM people AS p JOIN orders AS o ON ((p.id < o.order_id) AND (o.total > 1.0))"},
+		{"SELECT a.id, b.id FROM people a JOIN people b ON a.id = b.id",
+			"SELECT a.id AS id, b.id AS id FROM people AS a JOIN people AS b ON (a.id = b.id)"},
+		{"SELECT p.name, COUNT(*) FROM people p JOIN orders o ON p.id = o.order_id GROUP BY p.name",
+			"SELECT p.name AS name, count(*) AS count FROM people AS p JOIN orders AS o ON (p.id = o.order_id) GROUP BY p.name"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.src, func(t *testing.T) {
@@ -267,7 +283,6 @@ func TestBindErrors(t *testing.T) {
 		{"SELECT name < 1 FROM people", 1, 13, "cannot compare TEXT with INT"},
 		{"SELECT id FROM people WHERE id", 1, 29, "WHERE must be a BOOL expression, found INT"},
 		{"SELECT id FROM people WHERE name", 1, 29, "WHERE must be a BOOL expression, found TEXT"},
-		{"SELECT * FROM people JOIN orders ON TRUE", 1, 22, "JOIN is not supported yet"},
 		{"SELECT id FROM people ORDER BY 9", 1, 32, "ORDER BY position 9 is not in the select list"},
 		{"SELECT id FROM people ORDER BY 0", 1, 32, "ORDER BY position 0 is not in the select list"},
 		{"SELECT 1 FROM people ORDER BY nope", 1, 31, `column "nope" does not exist`},
@@ -289,6 +304,18 @@ func TestBindErrors(t *testing.T) {
 		{"SELECT SUM(*) FROM people", 1, 8, "only count accepts *"},
 		{"SELECT COUNT() FROM people", 1, 8, "function count takes exactly one argument"},
 		{"SELECT COUNT(id, name) FROM people", 1, 8, "function count takes exactly one argument"},
+
+		// joins
+		{"SELECT id FROM people a JOIN people b ON a.id = b.id", 1, 8, `column "id" is ambiguous (it exists in a and b)`},
+		{"SELECT 1 FROM people JOIN people ON TRUE", 1, 27, `table name "people" is specified more than once`},
+		{"SELECT 1 FROM people p JOIN orders p ON TRUE", 1, 29, `table name "p" is specified more than once`},
+		{"SELECT 1 FROM people p JOIN orders o ON p.id", 1, 41, "ON must be a BOOL expression, found INT"},
+		{"SELECT 1 FROM people p JOIN orders o ON p.id = x.id", 1, 48, `missing FROM-clause entry for table "x"`},
+		{"SELECT 1 FROM people p JOIN orders o ON p.id = c.id JOIN orders c ON TRUE", 1, 48, `missing FROM-clause entry for table "c"`},
+		{"SELECT 1 FROM people JOIN nope ON TRUE", 1, 27, `table "nope" does not exist`},
+		{"SELECT 1 FROM people p JOIN orders o ON people.id = o.order_id", 1, 41, `missing FROM-clause entry for table "people"`},
+		{"SELECT 1 FROM people p JOIN orders o ON COUNT(*) > 1", 1, 41, "aggregate functions are not allowed in ON"},
+		{"SELECT p.name, o.total FROM people p JOIN orders o ON TRUE GROUP BY p.name", 1, 16, `column "total" must appear in the GROUP BY clause`},
 
 		// INSERT
 		{"INSERT INTO nope VALUES (1)", 1, 13, `table "nope" does not exist`},

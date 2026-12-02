@@ -68,19 +68,25 @@ func PlanSelect(cat *catalog.Catalog, sel *Select, opts ...PlanOption) (*Plan, e
 	conjuncts := splitAnd(sel.Where)
 	var root Operator
 	ordered := -1 // the column the source returns rows sorted by, or -1
-	if sel.Table == "" {
+	switch {
+	case sel.Table == "":
 		root = &Dual{}
-	} else {
+	case len(sel.Joins) > 0:
+		var err error
+		if root, conjuncts, err = p.planJoins(cat, sel); err != nil {
+			return nil, err
+		}
+	default:
 		t, ok := cat.Table(sel.Table)
 		if !ok {
 			return nil, fmt.Errorf("query: table %q does not exist", sel.Table)
 		}
 		accessFor := sel
 		if aggregating {
-			// ORDER BY and LIMIT apply to the groups, not to the rows of the table
+			// ORDER BY and LIMIT applt to the groups, not to the rows of the table
 			accessFor = &Select{}
 		}
-		root, conjuncts, ordered = p.access(t, conjuncts, accessFor)
+		root, conjuncts, ordered = p.access(t, scanLabel(sel.Table, sel.Alias), conjuncts, accessFor)
 	}
 	if aggregating {
 		ordered = -1
@@ -118,11 +124,12 @@ func sortedBy(order []OrderItem, pos int) bool {
 	return ok && ref.Pos == pos
 }
 
-// access chooses how to read the table. It returns the source, the parts of
-// WHERE that are still left to check, and the column the source is sorted by.
-func (p *planner) access(t *catalog.Table, conjuncts []Expr, sel *Select) (Operator, []Expr, int) {
+// access chooses how to read one table. label is how the plan names it. It
+// returns the source, the parts of WHERE that are still left to check, and
+// the column the source is sorted by.
+func (p *planner) access(t *catalog.Table, label string, conjuncts []Expr, sel *Select) (Operator, []Expr, int) {
 	if !p.useIndexes {
-		return &SeqScan{tableName: t.Name, it: t.Heap.Scan()}, conjuncts, -1
+		return &SeqScan{tableName: label, it: t.Heap.Scan()}, conjuncts, -1
 	}
 
 	var best *candidate
@@ -138,26 +145,26 @@ func (p *planner) access(t *catalog.Table, conjuncts []Expr, sel *Select) (Opera
 				residual = append(residual, e)
 			}
 		}
-		return newIndexScan(t, best.ix, best.lo, best.hi), residual, best.ix.ColumnPos
+		return newIndexScan(t, label, best.ix, best.lo, best.hi), residual, best.ix.ColumnPos
 	}
 
 	// No part of WHERE helps. An ordered scan can still replace Sort and Limit,
 	// but only on a NOT NULL column: rows with a NULL key are not in the index,
-	// and a full scan of it would lose them.
+	// and a full scan would lose them.
 	if sel.Limit != nil && len(sel.OrderBy) == 1 && !sel.OrderBy[0].Desc {
 		if ref, ok := sel.OrderBy[0].Expr.(*ColRef); ok && t.Schema.Column(ref.Pos).NotNull {
 			for _, ix := range t.Indexes() {
 				if ix.ColumnPos == ref.Pos {
-					return newIndexScan(t, ix, math.MinInt64, math.MaxInt64), conjuncts, ref.Pos
+					return newIndexScan(t, label, ix, math.MinInt64, math.MaxInt64), conjuncts, ref.Pos
 				}
 			}
 		}
 	}
-	return &SeqScan{tableName: t.Name, it: t.Heap.Scan()}, conjuncts, -1
+	return &SeqScan{tableName: label, it: t.Heap.Scan()}, conjuncts, -1
 }
 
-func newIndexScan(t *catalog.Table, ix *catalog.Index, lo, hi int64) *IndexScan {
-	return &IndexScan{tableName: t.Name, ix: ix, heap: t.Heap, lo: lo, hi: hi, it: ix.Tree.Range(lo, hi)}
+func newIndexScan(t *catalog.Table, label string, ix *catalog.Index, lo, hi int64) *IndexScan {
+	return &IndexScan{tableName: label, ix: ix, heap: t.Heap, lo: lo, hi: hi, it: ix.Tree.Range(lo, hi)}
 }
 
 // candidate is one index and the key range that the parts of WHERE give it.

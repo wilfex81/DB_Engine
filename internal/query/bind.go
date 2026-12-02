@@ -238,7 +238,7 @@ func (b *binder) update(s *sql.Update) (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc := &scope{name: info.Name, schema: info.Schema}
+	sc := singleScope(info.Name, info.Schema)
 	out := &Update{Table: info.Name}
 
 	assigned := map[int]bool{}
@@ -274,7 +274,7 @@ func (b *binder) delete(s *sql.Delete) (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc := &scope{name: info.Name, schema: info.Schema}
+	sc := singleScope(info.Name, info.Schema)
 	out := &Delete{Table: info.Name}
 	if out.Where, err = b.cond(s.Where, sc, "WHERE"); err != nil {
 		return nil, err
@@ -284,36 +284,59 @@ func (b *binder) delete(s *sql.Delete) (Stmt, error) {
 
 // ---- SELECT
 func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
-	if len(s.Joins) > 0 {
-		return nil, errorf(s.Joins[0].At, "JOIN is not supported yet")
-	}
-
 	sc := &scope{why: "the query has no FROM clause"}
 	out := &Select{Limit: s.Limit}
 	if s.From != nil {
+		if 1+len(s.Joins) > maxTables {
+			return nil, errorf(s.From.At, "a query can use at most %d tables", maxTables)
+		}
 		info, err := b.table(s.From.Name, s.From.At)
 		if err != nil {
 			return nil, err
 		}
-		sc = &scope{name: info.Name, schema: info.Schema}
+		name := info.Name
 		if s.From.Alias != "" {
-			sc.name = s.From.Alias // the alias hides the real name
+			name = s.From.Alias // the alias hides the real name
 		}
-		out.Table = info.Name
+		sc.add(name, info.Schema)
+		out.Table, out.Alias = info.Name, s.From.Alias
+
+		// An ON condition may use the tables to its left and its own table, no others.
+		b.noAgg = "ON"
+		for _, j := range s.Joins {
+			jinfo, err := b.table(j.Table.Name, j.Table.At)
+			if err != nil {
+				return nil, err
+			}
+			jname := jinfo.Name
+			if j.Table.Alias != "" {
+				jname = j.Table.Alias
+			}
+			if !sc.add(jname, jinfo.Schema) {
+				return nil, errorf(j.Table.At, "table name %q is specified more than once: give one of them an alias", jname)
+			}
+			on, err := b.cond(j.On, sc, "ON")
+			if err != nil {
+				return nil, err
+			}
+			out.Joins = append(out.Joins, Join{Table: jinfo.Name, Alias: j.Table.Alias, On: on})
+		}
 	}
+
 	b.noAgg = ""
 	for _, it := range s.Items {
 		switch {
 		case it.Star:
-			if sc.schema == nil {
+			if len(sc.tables) == 0 {
 				return nil, errorf(it.At, "SELECT * needs a FROM clause")
 			}
 			out.Items = append(out.Items, sc.allColumns(it.At)...)
 		case it.TableStar != "":
-			if sc.schema == nil || !strings.EqualFold(it.TableStar, sc.name) {
+			t, ok := sc.find(it.TableStar)
+			if !ok {
 				return nil, errorf(it.At, "missing FROM-clause entry for table %q", it.TableStar)
 			}
-			out.Items = append(out.Items, sc.allColumns(it.At)...)
+			out.Items = append(out.Items, sc.tableColumns(t, it.At)...)
 		default:
 			x, err := b.expr(it.Expr, sc)
 			if err != nil {
@@ -339,7 +362,7 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 		return nil, err
 	}
 
-	// A whole number in GROUP BY is a position in select list. Without
+	// A whole number in GROUP BY is a position in the select list. Without
 	// this, GROUP BY 1 would quietly group by the constant 1.
 	b.noAgg = "GROUP BY"
 	var keys []Expr
@@ -361,6 +384,7 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 		}
 		keys = append(keys, defaultNull(x))
 	}
+
 	b.noAgg = ""
 	for _, o := range s.OrderBy {
 		x, err := b.orderExpr(o.Expr, sc, out.Items)
@@ -369,6 +393,7 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 		}
 		out.OrderBy = append(out.OrderBy, OrderItem{Expr: x, Desc: o.Desc})
 	}
+
 	if len(keys) > 0 || anyAggregate(out) {
 		if err := groupSelect(out, keys); err != nil {
 			return nil, err
@@ -432,35 +457,123 @@ func (b *binder) cond(e sql.Expr, sc *scope, clause string) (Expr, error) {
 
 // ---- scope
 
-// scope is what a column name can refer to. It has one table, or none.
-type scope struct {
-	name   string        // how the table is called in this query: its alias, or its name
-	schema *types.Schema // nil when there is no table
-	why    string        // when there is no table, why columns are not allowed
+const maxTables = 16
+
+type scopeTable struct {
+	name   string // how the query names the table: its alias, or its name
+	schema *types.Schema
+	offset int // the position of its firts column in the joined row
 }
 
-func (sc *scope) allColumns(at sql.Pos) []Item {
-	items := make([]Item, sc.schema.Len())
+// scope is what a column name can refer to. It has one table, or none.
+type scope struct {
+	tables []scopeTable
+	why    string // whith no tables, why columns are not allowed
+}
+
+func singleScope(name string, schema *types.Schema) *scope {
+	return &scope{tables: []scopeTable{{name: name, schema: schema}}}
+}
+
+func (sc *scope) width() int {
+	n := 0
+	for _, t := range sc.tables {
+		n += t.schema.Len()
+	}
+	return n
+}
+
+// add puts a table after the others. It reports false if the name is taken
+func (sc *scope) add(name string, schema *types.Schema) bool {
+	for _, t := range sc.tables {
+		if strings.EqualFold(t.name, name) {
+			return false
+		}
+	}
+	sc.tables = append(sc.tables, scopeTable{name: name, schema: schema, offset: sc.width()})
+	return true
+}
+
+func (sc *scope) find(name string) (scopeTable, bool) {
+	for _, t := range sc.tables {
+		if strings.EqualFold(t.name, name) {
+			return t, true
+		}
+	}
+	return scopeTable{}, false
+}
+
+func (sc *scope) colRef(t scopeTable, i int, at sql.Pos) *ColRef {
+	c := t.schema.Column(i)
+	ref := &ColRef{Pos: t.offset + i, Name: c.Name, Typ: c.Type, At: at}
+	if len(sc.tables) > 1 {
+		ref.Qual = t.name
+	}
+	return ref
+}
+
+func (sc *scope) tableColumns(t scopeTable, at sql.Pos) []Item {
+	items := make([]Item, t.schema.Len())
 	for i := range items {
-		c := sc.schema.Column(i)
-		items[i] = Item{Name: c.Name, Expr: &ColRef{Pos: i, Name: c.Name, Typ: c.Type, At: at}}
+		ref := sc.colRef(t, i, at)
+		items[i] = Item{Name: ref.Name, Expr: ref}
 	}
 	return items
 }
 
+func (sc *scope) allColumns(at sql.Pos) []Item {
+	var items []Item
+	for _, t := range sc.tables {
+		items = append(items, sc.tableColumns(t, at)...)
+	}
+	return items
+}
+
+func joinNames(names []string) string {
+	switch len(names) {
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " and " + names[1]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 func (sc *scope) resolve(ref *sql.ColumnRef) (Expr, error) {
-	if sc.schema == nil {
+	if len(sc.tables) == 0 {
 		return nil, errorf(ref.Start(), "column %q does not exist (%s)", ref.Name, sc.why)
 	}
-	if ref.Table != "" && !strings.EqualFold(ref.Table, sc.name) {
-		return nil, errorf(ref.Start(), "missing FROM-clause entry for table %q", ref.Table)
+	if ref.Table != "" {
+		t, ok := sc.find(ref.Table)
+		if !ok {
+			return nil, errorf(ref.Start(), "missing FROM-clause entry for table %q", ref.Table)
+		}
+		i, ok := t.schema.Index(ref.Name)
+		if !ok {
+			return nil, errorf(ref.Start(), "colum %q does not exist", ref.Name)
+		}
+		return sc.colRef(t, i, ref.Start()), nil
 	}
-	i, ok := sc.schema.Index(ref.Name)
-	if !ok {
+
+	var tables []scopeTable
+	var cols []int
+	for _, t := range sc.tables {
+		if i, ok := t.schema.Index(ref.Name); ok {
+			tables = append(tables, t)
+			cols = append(cols, i)
+		}
+	}
+	switch len(tables) {
+	case 0:
 		return nil, errorf(ref.Start(), "column %q does not exist", ref.Name)
+	case 1:
+		return sc.colRef(tables[0], cols[0], ref.Start()), nil
 	}
-	c := sc.schema.Column(i)
-	return &ColRef{Pos: i, Name: c.Name, Typ: c.Type, At: ref.Start()}, nil
+	names := make([]string, len(tables))
+	for i, t := range tables {
+		names[i] = t.name
+	}
+	return nil, errorf(ref.Start(), "column %q is ambiguous (it exists in %s)", ref.Name, joinNames(names))
 }
 
 // ---- expressions

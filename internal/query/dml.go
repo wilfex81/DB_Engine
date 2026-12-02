@@ -162,7 +162,7 @@ func collectRows(t *catalog.Table, where Expr, opts []PlanOption) ([]victim, err
 	for _, o := range opts {
 		o(p)
 	}
-	src, residual, _ := p.access(t, splitAnd(where), &Select{})
+	src, residual, _ := p.access(t, t.Name, splitAnd(where), &Select{})
 	var op Operator = src
 	if cond := andAll(residual); cond != nil {
 		op = &Filter{child: op, cond: cond}

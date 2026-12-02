@@ -139,7 +139,7 @@ func (p *planner) access(t *catalog.Table, label string, conjuncts []Expr, sel *
 		}
 	}
 	if best != nil {
-		residual := make([]Expr, o, len(conjuncts))
+		residual := make([]Expr, 0, len(conjuncts))
 		for i, e := range conjuncts {
 			if !best.used[i] {
 				residual = append(residual, e)

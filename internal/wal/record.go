@@ -3,7 +3,7 @@
 //
 // A record holds a whole 4 KiB page, or marks the end of a transaction. The
 // file is a header and then the records one after another. A crash can leave
-// the last record half written, and the log then ends at the least record that
+// the last record half written, and the log then ends at the last record that
 // is complete and whose checksum is right.
 package wal
 
@@ -16,12 +16,12 @@ import (
 	"github.com/wilfex81/DB_Engine/internal/storage"
 )
 
-// Types says what a record means
+// Type says what a record means.
 type Type uint8
 
 const (
 	// TypeUndo holds a page as it was before a transaction changed it. It is
-	// written the first time a statement touches the page, before the change
+	// written the first time a statement touches the page, before the change.
 	TypeUndo Type = iota + 1
 	// TypeRedo holds a page as it is when its transaction ends.
 	TypeRedo
@@ -56,17 +56,17 @@ type Record struct {
 
 // On disk a record is
 //
-// length	u32 	the size of the body that follows the checksum
-// crc		u32		CRC32 of the body
-// body				type (1), tx(8), page (4), then the image
+//	length u32   the size of the body that follows the checksum
+//	crc    u32   CRC32 of the body
+//	body         type (1), tx (8), page (4), then the image
 //
-// with every number little endian
+// with every number little endian.
 const (
 	frameSize     = 8
 	bodyFixedSize = 1 + 8 + 4
 	maxBodySize   = bodyFixedSize + storage.PageSize
 
-	// MaxRecordSize is the largest record in a log
+	// MaxRecordSize is the largest record in a log.
 	MaxRecordSize = frameSize + maxBodySize
 )
 
@@ -77,7 +77,7 @@ func (r Record) validate() error {
 	switch r.Type {
 	case TypeUndo, TypeRedo:
 		if len(r.Image) != storage.PageSize {
-			return fmt.Errorf("wal: a %s record neads an image of %d bytes, not %d", r.Type, storage.PageSize, len(r.Image))
+			return fmt.Errorf("wal: a %s record needs an image of %d bytes, not %d", r.Type, storage.PageSize, len(r.Image))
 		}
 	case TypeCommit, TypeAbort:
 		if len(r.Image) != 0 {

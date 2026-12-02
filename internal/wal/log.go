@@ -29,7 +29,7 @@ type Log struct {
 	f        *os.File
 	size     int64 // the end of the valid records
 	synced   int64 // everything up to here has been synced
-	nosync   bool
+	noSync   bool
 	closed   bool
 	onAppend func(Record, LSN)
 }
@@ -37,20 +37,20 @@ type Log struct {
 // Option changes how a log behaves.
 type Option func(*Log)
 
-// WithoutSync makes Sync a bookeeping step with no fsync. Data written to
+// WithoutSync makes Sync a bookkeeping step with no fsync. Data written to
 // the file survives a crash of the process, but a power failure can lose the
 // last records. It is for tests and for bulk loading.
-func WithoutSync() Option { return func(l *Log) { l.nosync = true } }
+func WithoutSync() Option { return func(l *Log) { l.noSync = true } }
 
 func header() []byte {
 	h := make([]byte, headerSize)
 	copy(h, fileMagic)
-	binary.LittleEndian.AppendUint32(h[4:], fileVersion)
+	binary.LittleEndian.PutUint32(h[4:], fileVersion)
 	return h
 }
 
-// Open opens the log at path, or creates it. A record that was cut ogg by a
-// crash is removed from the end of the file, so that a new records follow the
+// Open opens the log at path, or creates it. A record that was cut off by a
+// crash is removed from the end of the file, so that new records follow the
 // last good one.
 func Open(path string, opts ...Option) (*Log, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
@@ -86,7 +86,7 @@ func Open(path string, opts ...Option) (*Log, error) {
 			ErrCorrupt, path, binary.LittleEndian.Uint32(data[4:]), fileVersion)
 	case len(data) < headerSize || !bytes.Equal(data[:headerSize], hdr):
 		f.Close()
-		return nil, fmt.Errorf("%w: %s is not  a dbengine log", ErrCorrupt, path)
+		return nil, fmt.Errorf("%w: %s is not a pagedb log", ErrCorrupt, path)
 	default:
 		_, end := scanBytes(data)
 		if end < len(data) {
@@ -108,7 +108,7 @@ type entry struct {
 }
 
 // scanBytes reads the records of a log, whose bytes start with the header. It
-// stops at first record that is not whole and valid, and returns where
+// stops at the first record that is not whole and valid, and returns where
 // the valid part ends.
 func scanBytes(data []byte) ([]entry, int) {
 	pos := headerSize
@@ -135,7 +135,7 @@ func (l *Log) SetAppendHook(f func(Record, LSN)) {
 
 // Append adds a record to the end and returns its LSN. The record is in the
 // file when Append returns, but not yet safe against a power failure: that
-// takes Sync or FlushTo
+// takes Sync or FlushTo.
 func (l *Log) Append(r Record) (LSN, error) {
 	if err := r.validate(); err != nil {
 		return 0, err
@@ -147,7 +147,6 @@ func (l *Log) Append(r Record) (LSN, error) {
 	if l.closed {
 		return 0, ErrClosed
 	}
-
 	if _, err := l.f.WriteAt(buf, l.size); err != nil {
 		_ = l.f.Truncate(l.size) // do not leave half a record
 		return 0, fmt.Errorf("wal: append: %w", err)
@@ -164,7 +163,7 @@ func (l *Log) syncLocked() error {
 	if l.synced >= l.size {
 		return nil
 	}
-	if !l.nosync {
+	if !l.noSync {
 		if err := l.f.Sync(); err != nil {
 			return fmt.Errorf("wal: sync: %w", err)
 		}
@@ -173,7 +172,7 @@ func (l *Log) syncLocked() error {
 	return nil
 }
 
-// Sync makes every record appended so far safe against a crash
+// Sync makes every record appended so far safe against a crash.
 func (l *Log) Sync() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -183,7 +182,7 @@ func (l *Log) Sync() error {
 	return l.syncLocked()
 }
 
-// FlushTo makes sure the log is a safe up to lsn. A page may be written to the
+// FlushTo makes sure the log is safe up to lsn. A page may be written to the
 // data file only after FlushTo of the LSN of its latest record.
 func (l *Log) FlushTo(lsn LSN) error {
 	l.mu.Lock()
@@ -248,7 +247,7 @@ func (l *Log) Reset() error {
 		return fmt.Errorf("wal: reset: %w", err)
 	}
 	l.size, l.synced = headerSize, headerSize
-	if !l.nosync {
+	if !l.noSync {
 		if err := l.f.Sync(); err != nil {
 			return fmt.Errorf("wal: reset: %w", err)
 		}

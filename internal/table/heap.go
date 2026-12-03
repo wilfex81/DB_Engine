@@ -195,7 +195,13 @@ func (h *Heap) modify(id storage.PageID, fn func(*storage.Page) error) error {
 }
 
 func (h *Heap) with(id storage.PageID, write bool, fn func(*storage.Page) error) error {
-	p, err := h.pool.Fetch(id)
+	var p *storage.Page
+	var err error
+	if write {
+		p, err = h.pool.FetchForUpdate(id) // the log saves the page as it is, before it changes
+	} else {
+		p, err = h.pool.Fetch(id)
+	}
 	if err != nil {
 		return err
 	}

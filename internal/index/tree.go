@@ -575,7 +575,13 @@ func (t *Tree) modify(id storage.PageID, fn func(*storage.Page) error) error {
 }
 
 func withPage(pool *buffer.Pool, id storage.PageID, write bool, fn func(*storage.Page) error) error {
-	p, err := pool.Fetch(id)
+	var p *storage.Page
+	var err error
+	if write {
+		p, err = pool.FetchForUpdate(id) // the log saves the page as it is, before it changes
+	} else {
+		p, err = pool.Fetch(id)
+	}
 	if err != nil {
 		return err
 	}

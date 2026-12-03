@@ -26,9 +26,27 @@ type DiskManager struct {
 	closed   bool
 }
 
+type diskOptions struct{ truncatePartial bool }
+
+// DiskOption changes how a disk manager is closed
+type DiskOption func(*diskOptions)
+
+// TruncatePartialPage makes openDiskManager cut a partial page off the end of
+// the file instead of refusing the file. A database with a write-ahead log
+// wants this: a crash while the file was growing leaves such a page, and
+// nothing in it was ever needed, because a new page is emoty and every change
+// to it is in the log.
+func TruncatePartialPage() DiskOption {
+	return func(do *diskOptions) { do.truncatePartial = true }
+}
+
 // OpenDiskManager opens the file, creating it if needed. A file whose size is
 // not a whole number of pages was cut short, so it is reported as corrupt.
-func OpenDiskManager(path string) (*DiskManager, error) {
+func OpenDiskManager(path string, opts ...DiskOption) (*DiskManager, error) {
+	var cfg diskOptions
+	for _, o := range opts {
+		o(&cfg)
+	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
@@ -40,8 +58,15 @@ func OpenDiskManager(path string) (*DiskManager, error) {
 	}
 	size := st.Size()
 	if size%PageSize != 0 {
-		f.Close()
-		return nil, fmt.Errorf("%w: file size %d is not a multiple of %d", ErrCorrupt, size, PageSize)
+		if !cfg.truncatePartial {
+			f.Close()
+			return nil, fmt.Errorf("%w: file size %d is not a multiple of %d", ErrCorrupt, size, PageSize)
+		}
+		size -= size % PageSize
+		if err := f.Truncate(size); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 	pages := size / PageSize
 	if pages >= math.MaxUint32 {

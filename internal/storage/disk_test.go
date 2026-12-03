@@ -229,3 +229,30 @@ func TestNodePagesPassThroughTheDiskManager(t *testing.T) {
 	node.SetKind(Kind(9))
 	assert.ErrorIs(t, dm.WritePage(id, node), ErrCorrupt)
 }
+
+func TestOpenCanCutAPartialPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.db")
+	dm, err := OpenDiskManager(path)
+	require.NoError(t, err)
+	mustAlloc(t, dm)
+	require.NoError(t, dm.Close())
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.Write(make([]byte, 10)) // a crash while the file grew
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	_, err = OpenDiskManager(path)
+	assert.ErrorIs(t, err, ErrCorrupt, "by default a cut file is refused")
+
+	dm2, err := OpenDiskManager(path, TruncatePartialPage())
+	require.NoError(t, err)
+	defer dm2.Close()
+	assert.Equal(t, 1, dm2.NumPages())
+	st, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, int64(PageSize), st.Size())
+	var p Page
+	assert.NoError(t, dm2.ReadPage(0, &p))
+}

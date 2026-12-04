@@ -267,16 +267,17 @@ func TestDataSurvivesReopen(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUniqueViolation, "the key survived the restart")
 }
 
-func TestEveryStatementIsOnDiskWhenItReturns(t *testing.T) {
-	db, path := openTemp(t) // auto flush is on, and the file is never closed in between
+func TestEveryStatementSurvivesAKill(t *testing.T) {
+	db, path := openTemp(t) // the log is synced at every commit
 	mustExec(t, db, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT)")
 	mustExec(t, db, "INSERT INTO t VALUES (1, 'a'), (2, 'b')")
 	mustExec(t, db, "UPDATE t SET v = 'changed' WHERE id = 2")
 	mustExec(t, db, "DELETE FROM t WHERE id = 1")
 
-	other := openAt(t, path) // a second reader of the same file sees all of it
-	defer other.Close()
-	assert.Equal(t, [][]Value{{iv(2), sv("changed")}}, mustExec(t, other, "SELECT id, v FROM t").Rows)
+	killed := openAt(t, copyFiles(t, path)) // the pages were never written, only the log has them
+	defer killed.Close()
+	assert.Equal(t, [][]Value{{iv(2), sv("changed")}}, mustExec(t, killed, "SELECT id, v FROM t").Rows)
+	checkAll(t, killed)
 }
 
 func TestClosedDatabase(t *testing.T) {
@@ -306,8 +307,12 @@ func TestOpenRejectsBadArgumentsAndFiles(t *testing.T) {
 
 	cut := filepath.Join(dir, "cut.db")
 	require.NoError(t, os.WriteFile(cut, make([]byte, 100), 0o644))
-	_, err = Open(cut)
-	assert.Error(t, err, "a file that is not a whole number of pages is damaged")
+	db, err := Open(cut)
+	require.NoError(t, err, "a partial page at the end is an extension that a crash cut short")
+	tables, err := db.Tables()
+	require.NoError(t, err)
+	assert.Empty(t, tables)
+	require.NoError(t, db.Close())
 }
 
 func TestExplainOnlyForSelect(t *testing.T) {

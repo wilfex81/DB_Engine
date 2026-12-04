@@ -19,6 +19,7 @@ import (
 const (
 	primaryPrompt  = "dbengine> "
 	continuePrompt = "     -> "
+	txPrompt       = "dbengine*> "
 )
 
 const helpText = `.tables               list the tables
@@ -28,13 +29,14 @@ const helpText = `.tables               list the tables
 .read FILE            run the SQL in a file
 .help                 show this text
 .quit                 leave (or press Ctrl-D)
+BEGIN, COMMIT and ROLLBACK group statements into one transaction.
 
 End a statement with ; and it can go over several lines.
 `
 
 // Shell runs SQL on one database and prints what comes back.
 type Shell struct {
-	db    *dbengine.DB
+	sess  *dbengine.Session
 	out   io.Writer // results, prompts, plans
 	err   io.Writer // errors
 	timer bool
@@ -43,8 +45,8 @@ type Shell struct {
 }
 
 // New makes a shell. Results and prompts go to out, errors to errOut.
-func New(db *dbengine.DB, out, errOut io.Writer) *Shell {
-	return &Shell{db: db, out: out, err: errOut, null: "NULL"}
+func New(sess *dbengine.Session, out, errOut io.Writer) *Shell {
+	return &Shell{sess: sess, out: out, err: errOut, null: "NULL"}
 }
 
 // Run reads lines from in until the end of input or .quit. With interactive
@@ -56,10 +58,13 @@ func (s *Shell) Run(in io.Reader, interactive bool) {
 
 	for !s.quit {
 		if interactive {
-			if buf.Len() == 0 {
-				fmt.Fprint(s.out, primaryPrompt)
-			} else {
+			switch {
+			case buf.Len() > 0:
 				fmt.Fprint(s.out, continuePrompt)
+			case s.sess.InTransaction():
+				fmt.Fprint(s.out, txPrompt)
+			default:
+				fmt.Fprint(s.out, primaryPrompt)
 			}
 		}
 		line, err := r.ReadString('\n')
@@ -112,7 +117,7 @@ func statementEnd(text string) bool {
 // It reports whether everything worked.
 func (s *Shell) RunScript(src string) bool {
 	start := time.Now()
-	results, err := s.db.ExecScript(src)
+	results, err := s.sess.ExecScript(src)
 	elapsed := time.Since(start)
 
 	for _, r := range results {
@@ -150,7 +155,7 @@ func (s *Shell) dot(line string) {
 	case ".help":
 		fmt.Fprint(s.out, helpText)
 	case ".tables":
-		tables, err := s.db.Tables()
+		tables, err := s.sess.Tables()
 		if err != nil {
 			s.fail("%v", err)
 			return
@@ -168,7 +173,7 @@ func (s *Shell) dot(line string) {
 			s.fail("usage: .explain SELECT ...")
 			return
 		}
-		plan, err := s.db.Explain(arg)
+		plan, err := s.sess.Explain(arg)
 		if err != nil {
 			fmt.Fprintln(s.err, formatError(arg, err))
 			return
@@ -201,7 +206,7 @@ func (s *Shell) dot(line string) {
 
 // schema prints the statements that would build a table and its indexes.
 func (s *Shell) schema(name string) {
-	tables, err := s.db.Tables()
+	tables, err := s.sess.Tables()
 	if err != nil {
 		s.fail("%v", err)
 		return

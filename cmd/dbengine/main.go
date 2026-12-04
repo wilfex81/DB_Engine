@@ -23,7 +23,7 @@ func run() int {
 	cmd := fs.String("c", "", "run this SQL and exit")
 	file := fs.String("f", "", "run the SQL in this file and exit")
 	pool := fs.Int("pool", 0, "pages kept in memory (default 1024, at least 8)")
-	noFlush := fs.Bool("no-autoflush", false, "write to disk only at the end: faster bulk loads, but a crash loses more")
+	noFlush := fs.Bool("no-autoflush", false, "do not sync the log at every commit: faster, but a crash can lose the last commits")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: dbengine [flags] FILE")
 		fs.PrintDefaults()
@@ -52,7 +52,8 @@ func run() int {
 		return 1
 	}
 
-	sh := shell.New(db, os.Stdout, os.Stderr)
+	sess := db.NewSession()
+	sh := shell.New(sess, os.Stdout, os.Stderr)
 	code := 0
 	switch {
 	case *cmd != "":
@@ -70,11 +71,18 @@ func run() int {
 	default:
 		interactive := isTerminal(os.Stdin)
 		if interactive {
-			fmt.Println("dbengine shel. Type .help for help. End statements with;")
+			fmt.Println("dbengine shell. Type .help for help. End statements with ;")
 		}
 		sh.Run(os.Stdin, interactive)
 	}
 
+	if sess.InTransaction() {
+		fmt.Fprintln(os.Stderr, "dbengine: a transaction was still open and has been rolled back")
+	}
+	if err := sess.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, "dbengine: closing the session:", err)
+		code = 1
+	}
 	if err := db.Close(); err != nil {
 		fmt.Fprintln(os.Stderr, "dbengine: closing:", err)
 		code = 1

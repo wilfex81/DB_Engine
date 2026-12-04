@@ -49,7 +49,7 @@ type AggCall struct {
 	Typ  types.Type
 }
 
-func (*AggCall) boundExpr() {}
+func (*AggCall) boundExpr()         {}
 func (a *AggCall) Type() types.Type { return a.Typ }
 
 func (a *AggCall) String() string {

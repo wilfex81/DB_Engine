@@ -247,10 +247,10 @@ func TestUpdate(t *testing.T) {
 
 	t.Run("a unique violation changes nothing", func(t *testing.T) {
 		for _, src := range []string{
-			"UPDATE t SET id = 3",                // five rows get the same key
-			"UPDATE t SET id = 3 WHERE id = 1",   // 3 belongs to a row that stays
-			"UPDATE t SET a = 20 WHERE id = 1",   // 20 belongs to a row that stays
-			"UPDATE t SET a = 99 WHERE id < 3",   // two rows get the same key
+			"UPDATE t SET id = 3",              // five rows get the same key
+			"UPDATE t SET id = 3 WHERE id = 1", // 3 belongs to a row that stays
+			"UPDATE t SET a = 20 WHERE id = 1", // 20 belongs to a row that stays
+			"UPDATE t SET a = 99 WHERE id < 3", // two rows get the same key
 		} {
 			cat, tbl := newSeeded(t)
 			_, err := execSQL(t, cat, src)

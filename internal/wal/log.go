@@ -86,7 +86,7 @@ func Open(path string, opts ...Option) (*Log, error) {
 			ErrCorrupt, path, binary.LittleEndian.Uint32(data[4:]), fileVersion)
 	case len(data) < headerSize || !bytes.Equal(data[:headerSize], hdr):
 		f.Close()
-		return nil, fmt.Errorf("%w: %s is not a pagedb log", ErrCorrupt, path)
+		return nil, fmt.Errorf("%w: %s is not a dbengine log", ErrCorrupt, path)
 	default:
 		_, end := scanBytes(data)
 		if end < len(data) {

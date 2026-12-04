@@ -4,7 +4,7 @@
 // One transaction runs at a time. While it runs, the buffer pool tells the
 // manager about every page that is about to change, and the manager logs the
 // page as it is: the undo image. When the transaction ends it logs the final
-// image of every page it touched, the redo images , and then a commit or abort
+// image of every page it touched, the redo images, and then a commit or abort
 // record, and flushes the log. After a crash, wal.Recover puts the data file
 // right from these records.
 package txn
@@ -35,7 +35,7 @@ var (
 )
 
 // Manager runs transactions over a buffer pool and a log. It attaches itself
-// to the pool and its WAL. Use one Manager per pool, from one goroutine at a
+// to the pool as its WAL. Use one Manager per pool, from one goroutine at a
 // time: the database layer above holds a lock for that.
 type Manager struct {
 	pool            *buffer.Pool
@@ -88,7 +88,7 @@ func (m *Manager) failure() error {
 // Active reports whether a transaction is running.
 func (m *Manager) Active() bool { return m.cur.Load() != nil }
 
-// Begin starts a transaction
+// Begin starts a transaction.
 func (m *Manager) Begin() (*Tx, error) {
 	if err := m.failure(); err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (m *Manager) BeforeWrite(id storage.PageID, p *storage.Page) (uint64, error
 	return t.beforeWrite(id, p)
 }
 
-// FlushTo is called by the pool before it writes a page
+// FlushTo is called by the pool before it writes a page.
 func (m *Manager) FlushTo(lsn uint64) error { return m.log.FlushTo(wal.LSN(lsn)) }
 
 // Checkpoint writes every dirty page to the data file, syncs it, and empties
@@ -134,7 +134,7 @@ func (m *Manager) Checkpoint() error {
 func (m *Manager) NeedsCheckpoint() bool { return m.log.Size() > m.checkpointBytes }
 
 // MaybeCheckpoint runs a checkpoint if the log is too long and no transaction
-// is running
+// is running.
 func (m *Manager) MaybeCheckpoint() error {
 	if m.Active() || !m.NeedsCheckpoint() {
 		return nil
@@ -158,7 +158,7 @@ type Tx struct {
 }
 
 // frame is what one statement has saved, so that the statement alone can be
-// taken back
+// taken back.
 type frame struct {
 	saved map[storage.PageID]uint64 // page -> LSN of its undo record in this statement
 	undo  []undoEntry               // in the order of the first change
@@ -208,7 +208,6 @@ func (t *Tx) RollbackStatement() error {
 	if f == nil {
 		return nil
 	}
-
 	for i := len(f.undo) - 1; i >= 0; i-- {
 		if err := t.m.pool.Restore(f.undo[i].page, f.undo[i].image); err != nil {
 			t.m.fail(err)
@@ -274,7 +273,7 @@ func (t *Tx) Rollback() error {
 
 // finish logs the final image of every page of the transaction, then the end
 // record, and flushes the log. For an abort the pages have been restored, so
-// the images are restored ones: recovery then also repairs a page of the
+// the images are the restored ones: recovery then also repairs a page of the
 // transaction that had been written to the data file.
 func (t *Tx) finish(end wal.Type) error {
 	ids := make([]storage.PageID, 0, len(t.first))
@@ -297,7 +296,7 @@ func (t *Tx) finish(end wal.Type) error {
 				return err
 			}
 		}
-		lsn, err := t.m.log.Append((wal.Record{Type: end, Tx: t.id}))
+		lsn, err := t.m.log.Append(wal.Record{Type: end, Tx: t.id})
 		if err != nil {
 			return err
 		}

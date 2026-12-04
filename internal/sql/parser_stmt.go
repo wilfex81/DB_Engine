@@ -70,6 +70,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 	case KwDrop:
 		return p.parseDrop()
 	}
+	if s, ok := p.parseTxnStmt(); ok {
+		return s, nil
+	}
 	return nil, syntaxErrorf(t.Pos, "expected a statement (SELECT, INSERT, UPDATE, DELETE, CREATE or DROP), found %s", describe(t))
 }
 

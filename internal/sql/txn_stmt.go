@@ -23,14 +23,14 @@ func isWord(t Token, w string) bool {
 // them. These words are not reserved, so a column may still be called begin.
 func (p *parser) parseTxnStmt() (Stmt, bool) {
 	t := p.peek()
-	var make func(stmt) Stmt
+	var mk func(stmt) Stmt
 	switch {
 	case isWord(t, "BEGIN"):
-		make = func(s stmt) Stmt { return &Begin{s} }
+		mk = func(s stmt) Stmt { return &Begin{s} }
 	case isWord(t, "COMMIT"):
-		make = func(s stmt) Stmt { return &Commit{s} }
+		mk = func(s stmt) Stmt { return &Commit{s} }
 	case isWord(t, "ROLLBACK"):
-		make = func(s stmt) Stmt { return &Rollback{s} }
+		mk = func(s stmt) Stmt { return &Rollback{s} }
 	default:
 		return nil, false
 	}
@@ -38,5 +38,5 @@ func (p *parser) parseTxnStmt() (Stmt, bool) {
 	if w := p.peek(); isWord(w, "TRANSACTION") || isWord(w, "WORK") {
 		p.advance()
 	}
-	return make(stmt{t.Pos}), true
+	return mk(stmt{t.Pos}), true
 }

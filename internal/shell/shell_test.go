@@ -21,9 +21,10 @@ func newShell(t *testing.T) (*Shell, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	db, err := dbengine.Open(filepath.Join(t.TempDir(), "s.db"), dbengine.WithoutAutoFlush())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	sess := db.NewSession()
+	t.Cleanup(func() { _ = sess.Close() })
 	var out, errOut bytes.Buffer
-	return New(db, &out, &errOut), &out, &errOut
+	return New(sess, &out, &errOut), &out, &errOut
 }
 
 func feed(sh *Shell, input string) { sh.Run(strings.NewReader(input), false) }
@@ -300,4 +301,20 @@ func TestAggregateInTheShell(t *testing.T) {
 	out.Reset()
 	feed(sh, "SELECT COUNT(*) FROM people;\n")
 	assert.Equal(t, " count\n-------\n     2\n(1 row)\n", out.String())
+}
+
+func TestTransactionsInTheShell(t *testing.T) {
+	sh, out, errOut := newShell(t)
+	feed(sh, peopleSetup)
+	out.Reset()
+	feed(sh, "BEGIN;\nDELETE FROM people;\nSELECT COUNT(*) FROM people;\nROLLBACK;\nSELECT COUNT(*) FROM people;\n")
+	assert.Empty(t, errOut.String())
+	want := "BEGIN\nDELETE 2\n count\n-------\n     0\n(1 row)\nROLLBACK\n count\n-------\n     2\n(1 row)\n"
+	assert.Equal(t, want, out.String())
+}
+
+func TestPromptShowsAnOpenTransaction(t *testing.T) {
+	sh, out, _ := newShell(t)
+	sh.Run(strings.NewReader("BEGIN;\nROLLBACK;\n"), true)
+	assert.Equal(t, "dbengine> BEGIN\ndbengine*> ROLLBACK\ndbengine> \n", out.String())
 }

@@ -23,7 +23,7 @@ import (
 func main() { os.Exit(run()) }
 
 func run() int {
-	fs := flag.NewFlagSet("pagedb", flag.ContinueOnError)
+	fs := flag.NewFlagSet("dbengine", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	cmd := fs.String("c", "", "run this SQL and exit")
 	file := fs.String("f", "", "run the SQL in this file and exit")
@@ -31,7 +31,7 @@ func run() int {
 	pool := fs.Int("pool", 0, "pages kept in memory (default 1024, at least 8)")
 	noFlush := fs.Bool("no-autoflush", false, "do not sync the log at every commit: faster, but a crash can lose the last commits")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: pagedb [flags] FILE")
+		fmt.Fprintln(os.Stderr, "usage: dbengine [flags] FILE")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -84,7 +84,7 @@ func run() int {
 	case *file != "":
 		data, err := os.ReadFile(*file)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "pagedb:", err)
+			fmt.Fprintln(os.Stderr, "dbengine:", err)
 			code = 1
 		} else if !sh.RunScript(string(data)) {
 			code = 1
@@ -92,20 +92,20 @@ func run() int {
 	default:
 		interactive := isTerminal(os.Stdin)
 		if interactive {
-			fmt.Println("pagedb shell. Type .help for help. End statements with ;")
+			fmt.Println("dbengine shell. Type .help for help. End statements with ;")
 		}
 		sh.Run(os.Stdin, interactive)
 	}
 
 	if sess.InTransaction() {
-		fmt.Fprintln(os.Stderr, "pagedb: a transaction was still open and has been rolled back")
+		fmt.Fprintln(os.Stderr, "dbengine: a transaction was still open and has been rolled back")
 	}
 	if err := sess.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "pagedb: closing the session:", err)
+		fmt.Fprintln(os.Stderr, "dbengine: closing the session:", err)
 		code = 1
 	}
 	if err := db.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "pagedb: closing:", err)
+		fmt.Fprintln(os.Stderr, "dbengine: closing:", err)
 		code = 1
 	}
 	return code

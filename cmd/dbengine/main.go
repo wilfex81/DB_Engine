@@ -1,31 +1,37 @@
-// Command dbengine is an interactive SQL shell for a dbengine database file.
+// Command dbengine is an interactive SQL shell, and a web interface, for a dbengine database file.
 //
-//	dbengine my.db                 an interactive session
-//	dbengine -c "SELECT 1" my.db   run one script and exit
-//	dbengine -f setup.sql my.db    run the SQL in a file and exit
+//		dbengine my.db                 an interactive session in the terminal
+//		dbengine -c "SELECT 1" my.db   run one script and exit
+//		dbengine -f setup.sql my.db    run the SQL in a file and exit
+//	 dbengine -http 127.0.0.1:8080 my.db  serve the web interface
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	dbengine "github.com/wilfex81/DB_Engine"
 	"github.com/wilfex81/DB_Engine/internal/shell"
+	"github.com/wilfex81/DB_Engine/internal/web"
 )
 
 func main() { os.Exit(run()) }
 
 func run() int {
-	fs := flag.NewFlagSet("dbengine", flag.ContinueOnError)
+	fs := flag.NewFlagSet("pagedb", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	cmd := fs.String("c", "", "run this SQL and exit")
 	file := fs.String("f", "", "run the SQL in this file and exit")
+	httpAddr := fs.String("http", "", "serve the web interface on this address, such as 127.0.0.1:8080")
 	pool := fs.Int("pool", 0, "pages kept in memory (default 1024, at least 8)")
 	noFlush := fs.Bool("no-autoflush", false, "do not sync the log at every commit: faster, but a crash can lose the last commits")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: dbengine [flags] FILE")
+		fmt.Fprintln(os.Stderr, "usage: pagedb [flags] FILE")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -52,6 +58,21 @@ func run() int {
 		return 1
 	}
 
+	if *httpAddr != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		code := 0
+		if err := web.Serve(ctx, db, *httpAddr, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "dbengine:", err)
+			code = 1
+		}
+		if err := db.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "dbengine: closing:", err)
+			code = 1
+		}
+		return code
+	}
+
 	sess := db.NewSession()
 	sh := shell.New(sess, os.Stdout, os.Stderr)
 	code := 0
@@ -63,7 +84,7 @@ func run() int {
 	case *file != "":
 		data, err := os.ReadFile(*file)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "dbengine:", err)
+			fmt.Fprintln(os.Stderr, "pagedb:", err)
 			code = 1
 		} else if !sh.RunScript(string(data)) {
 			code = 1
@@ -71,20 +92,20 @@ func run() int {
 	default:
 		interactive := isTerminal(os.Stdin)
 		if interactive {
-			fmt.Println("dbengine shell. Type .help for help. End statements with ;")
+			fmt.Println("pagedb shell. Type .help for help. End statements with ;")
 		}
 		sh.Run(os.Stdin, interactive)
 	}
 
 	if sess.InTransaction() {
-		fmt.Fprintln(os.Stderr, "dbengine: a transaction was still open and has been rolled back")
+		fmt.Fprintln(os.Stderr, "pagedb: a transaction was still open and has been rolled back")
 	}
 	if err := sess.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "dbengine: closing the session:", err)
+		fmt.Fprintln(os.Stderr, "pagedb: closing the session:", err)
 		code = 1
 	}
 	if err := db.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "dbengine: closing:", err)
+		fmt.Fprintln(os.Stderr, "pagedb: closing:", err)
 		code = 1
 	}
 	return code

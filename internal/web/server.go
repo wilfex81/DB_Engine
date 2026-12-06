@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/exec", s.handleExec)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
 	mux.HandleFunc("POST /api/checkpoint", s.handleCheckpoint)
+	mux.HandleFunc("POST /api/crash", s.handleCrash)
 	return s.guard(mux)
 }
 
@@ -381,4 +382,19 @@ func Serve(ctx context.Context, db *dbengine.DB, addr string, logw io.Writer) er
 		err = cerr
 	}
 	return err
+}
+
+func (s *Server) handleCrash(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rep, err := s.sess.CrashPreview()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }

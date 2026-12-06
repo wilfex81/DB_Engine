@@ -12,7 +12,7 @@ const shownKeys = 12
 
 // NodeInfo describes one node of the tree, for the inspector
 type NodeInfo struct {
-	page     storage.PageID
+	Page     storage.PageID
 	Level    int // 0 is the root
 	Leaf     bool
 	Count    int   // keys in the node
@@ -26,7 +26,7 @@ type NodeInfo struct {
 }
 
 func describe(id storage.PageID, level int, p *storage.Page, full bool) (NodeInfo, error) {
-	info := NodeInfo{page: id, Level: level}
+	info := NodeInfo{Page: id, Level: level}
 	switch p.Kind() {
 	case storage.KindLeaf:
 		l, err := asLeaf(p)

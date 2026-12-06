@@ -375,7 +375,7 @@ func (db *DB) pageLocked(id uint32) (*PageDetail, error) {
 	}
 	total := db.dm.NumPages()
 	if int(id) >= total {
-		return nil, fmt.Errorf("dbengine: page %d does not exist, the file has %d pages")
+		return nil, fmt.Errorf("dbengine: page %d does not exist, the file has %d pages", id, total)
 	}
 	resident, states := frameMaps(db.pool.Frames())
 	owners := db.owners(resident, total)

@@ -90,6 +90,7 @@ func walPath(path string) string { return path + ".wal" }
 // has a transaction open holds the whole database until it ends.
 type DB struct {
 	mu   sync.RWMutex
+	path string
 	dm   *storage.DiskManager
 	log  *wal.Log
 	pool *buffer.Pool
@@ -140,7 +141,7 @@ func Open(path string, opts ...Option) (*DB, error) {
 
 	pool := buffer.NewPool(dm, cfg.poolFrames)
 	mgr := txn.NewManager(pool, lg, txn.WithCheckpointSize(cfg.checkpointBytes))
-	db := &DB{dm: dm, log: lg, pool: pool, mgr: mgr, recovered: stats}
+	db := &DB{path: path, dm: dm, log: lg, pool: pool, mgr: mgr, recovered: stats}
 	if err := db.loadCatalog(); err != nil {
 		mgr.Close()
 		closeFiles()

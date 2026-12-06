@@ -181,3 +181,19 @@ func TestLargeIntegersStayExact(t *testing.T) {
 	assert.Equal(t, "9007199254740993", row[0], "a browser number would round it")
 	assert.Equal(t, float64(5), row[1])
 }
+
+func TestCrashEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	exec(t, ts, "CREATE TABLE p (id INT PRIMARY KEY); INSERT INTO p VALUES (1), (2)")
+	exec(t, ts, "BEGIN")
+	exec(t, ts, "INSERT INTO p VALUES (3)")
+
+	out := post(t, ts, "/api/crash", map[string]any{})
+	assert.Nil(t, out["error"])
+	rec := out["recovery"].(map[string]any)
+	assert.Equal(t, float64(1), rec["unfinished"])
+	tables := out["tables"].([]any)
+	assert.Equal(t, map[string]any{"name": "p", "live": float64(3), "recovered": float64(2)}, tables[0])
+
+	assert.Equal(t, false, exec(t, ts, "ROLLBACK")["inTx"])
+}

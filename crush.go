@@ -18,7 +18,7 @@ const maxCrashTx = 100 // transactions listed in a report
 // CrashTx is one transaction found in the log.
 type CrashTx struct {
 	Tx      uint64 `json:"tx"`
-	OutCome string `json:"outcome"` // committed, aborted or unfinished
+	Outcome string `json:"outcome"` // committed, aborted or unfinished
 	Pages   int    `json:"pages"`   //distinct pages it logged
 }
 
@@ -148,7 +148,7 @@ func (db *DB) crashLocked() (*CrashReport, error) {
 		order = order[len(order)-maxCrashTx:]
 	}
 	for _, id := range order {
-		rep.Transactions = append(rep.Transactions, CrashTx{Tx: id, OutCome: aggs[id].outcome, Pages: len(aggs[id].pages)})
+		rep.Transactions = append(rep.Transactions, CrashTx{Tx: id, Outcome: aggs[id].outcome, Pages: len(aggs[id].pages)})
 	}
 
 	// the tables as they are now

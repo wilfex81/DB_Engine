@@ -7,52 +7,91 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #ffffff; --fg: #1b1f24; --muted: #6a737d; --line: #d0d7de; --panel: #f6f8fa;
-  --accent: #0969da; --err: #cf222e; --ok: #1a7f37;
+  --bg: #ffffff; --fg: #1b1f24; --muted: #6a737d; --line: #d0d7de; --panel: #f6f8fa; --hover: #eaeef2;
+  --accent: #0969da; --accent-bg: rgba(9, 105, 218, .12); --err: #cf222e; --ok: #1a7f37; --warn: #bf5b04;
   --heap: #4c8dd6; --catalog: #8b949e; --leaf: #3fa66b; --internal: #e08a2e; --meta: #9b6bd6; --unused: #d8dde3; --damaged: #cf222e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --panel: #161b22;
-    --accent: #58a6ff; --err: #ff7b72; --ok: #3fb950;
+    --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --panel: #161b22; --hover: #21262d;
+    --accent: #58a6ff; --accent-bg: rgba(88, 166, 255, .16); --err: #ff7b72; --ok: #3fb950; --warn: #e3a04f;
     --heap: #3b77b8; --catalog: #6e7681; --leaf: #2f8a57; --internal: #bd7424; --meta: #7d54b3; --unused: #2a3038; --damaged: #ff7b72;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
 header h1 { font-size: 16px; margin: 0; }
 nav { display: flex; gap: 4px; }
 nav button { border: 0; background: none; color: var(--muted); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
 nav button.on { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
-.badge { background: var(--internal); color: #fff; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+.badge { background: var(--warn); color: #fff; padding: 2px 10px; border-radius: 10px; font-size: 12px; }
 main { padding: 16px; }
-button, select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+h3, h4 { margin: 14px 0 6px; }
+button, select, input { font: inherit; color: var(--fg); }
+button, select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--accent); }
+button.danger { background: var(--err); color: #fff; border-color: var(--err); }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+button.link:hover { background: none; text-decoration: underline; }
+input[type=text], input:not([type]) { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .muted { color: var(--muted); }
-code, pre, textarea, td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+code, pre, td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 
 /* query tab */
-#tab-query { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
-#schema { border-right: 1px solid var(--line); padding-right: 12px; overflow: auto; max-height: calc(100vh - 100px); }
-#schema details { margin-bottom: 8px; }
-#schema summary { cursor: pointer; font-weight: 600; }
-#schema ul { margin: 4px 0 0; padding-left: 18px; list-style: none; }
-#schema li { color: var(--muted); }
-#sql { width: 100%; height: 150px; resize: vertical; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
-.toolbar { display: flex; gap: 8px; margin: 8px 0 12px; flex-wrap: wrap; align-items: center; }
-.result { margin-bottom: 14px; overflow: auto; }
+#tab-query { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; }
+#side { border-right: 1px solid var(--line); padding-right: 12px; overflow: auto; max-height: calc(100vh - 90px); position: sticky; top: 60px; align-self: start; }
+#side input { width: 100%; margin-bottom: 8px; }
+.tbl { margin-bottom: 6px; }
+.tbl > .th { display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.tbl > .th:hover { background: var(--hover); }
+.tbl > .th b { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.tbl ul { margin: 2px 0 4px 14px; padding: 0; list-style: none; }
+.tbl li { display: flex; gap: 6px; padding: 1px 4px; border-radius: 4px; cursor: pointer; color: var(--muted); }
+.tbl li:hover { background: var(--hover); color: var(--fg); }
+.ty { display: inline-block; min-width: 26px; text-align: center; font-size: 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.hist { padding: 3px 4px; border-radius: 4px; cursor: pointer; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.hist:hover { background: var(--hover); color: var(--fg); }
+
+.toolbar { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; align-items: center; }
+.sep { width: 1px; height: 20px; background: var(--line); }
+.editor { position: relative; height: 210px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.editor > * {
+  position: absolute; inset: 0; margin: 0; padding: 10px; border: 0;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0; tab-size: 4;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; overflow-y: scroll; overflow-x: hidden;
+}
+#back { color: transparent; pointer-events: none; scrollbar-color: transparent transparent; }
+#back mark { background: var(--accent-bg); color: transparent; border-radius: 3px; }
+#sql { background: transparent; color: var(--fg); resize: none; outline: none; width: 100%; height: 100%; }
+.editor:focus-within { border-color: var(--accent); }
+#cur { font-size: 12px; }
+
+.card { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+.card > .stmt { display: flex; gap: 10px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); align-items: baseline; }
+.card > .stmt code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card > .body { padding: 8px 10px; }
+.card.bad { border-color: var(--err); }
+.rtools { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.rtools input { width: 180px; }
+.grid { overflow: auto; max-height: 460px; border: 1px solid var(--line); border-radius: 6px; }
 table { border-collapse: collapse; }
-th, td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
-th { background: var(--panel); position: sticky; top: 0; }
-td.num { text-align: right; }
+.grid table { width: 100%; }
+th, td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 3px 10px; text-align: left; vertical-align: top; white-space: nowrap; }
+th { background: var(--panel); position: sticky; top: 0; cursor: pointer; user-select: none; }
+th small { color: var(--muted); font-weight: normal; margin-left: 4px; }
+th.sorted { color: var(--accent); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.rn { color: var(--muted); text-align: right; background: var(--panel); }
+tbody tr:hover td { background: var(--hover); }
 .null { color: var(--muted); font-style: italic; }
-.tag { color: var(--muted); margin-top: 4px; }
-.error { color: var(--err); border-left: 3px solid var(--err); padding: 4px 10px; margin-bottom: 10px; }
+.error { color: var(--err); border-left: 3px solid var(--err); padding: 4px 10px; margin: 4px 0; }
 .error pre { margin: 6px 0 0; }
-pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow: auto; }
+pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow: auto; margin: 0; }
 
 /* storage tab */
 #map { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0; }
@@ -67,9 +106,10 @@ pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow:
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 16px; }
-@media (max-width: 900px) { .cols, #tab-query { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .cols, #tab-query { grid-template-columns: 1fr; } #side { position: static; max-height: none; border-right: 0; } }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 8px 0; }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; }
+table.plain th { cursor: default; }
 
 /* tree tab */
 #treeview { overflow: auto; padding: 12px 0; }
@@ -78,6 +118,16 @@ pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow:
 .tbox { text-align: center; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--panel); min-width: 70px; cursor: pointer; font: inherit; }
 .tbox.leaf { border-color: var(--leaf); } .tbox.internal { border-color: var(--internal); }
 .tbox small { display: block; color: var(--muted); }
+
+/* crash tab */
+.lead { max-width: 760px; color: var(--muted); }
+.story { max-width: 760px; }
+.story p { margin: 6px 0; }
+.chg { color: var(--err); font-weight: 600; }
+.pill { padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
+.pill.committed { color: var(--ok); border-color: var(--ok); }
+.pill.unfinished { color: var(--err); border-color: var(--err); }
+.pill.aborted { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -87,24 +137,32 @@ pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow:
     <button data-tab="query" class="on">Query</button>
     <button data-tab="storage">Storage</button>
     <button data-tab="tree">Index tree</button>
+    <button data-tab="crash">Crash test</button>
   </nav>
   <span id="tx" class="badge" hidden>transaction open</span>
 </header>
 
 <main>
   <section id="tab-query">
-    <aside id="schema"></aside>
+    <aside id="side">
+      <input id="filter" type="text" placeholder="Filter tables and columns">
+      <div id="schema"></div>
+      <h4>History</h4>
+      <div id="history"></div>
+    </aside>
     <div>
-      <textarea id="sql" spellcheck="false" placeholder="Type SQL. Ctrl+Enter runs it. Select some text to run only that."></textarea>
       <div class="toolbar">
-        <button id="run" class="primary">Run</button>
-        <button id="explain">Explain</button>
-        <span class="muted">|</span>
-        <button data-sql="BEGIN">BEGIN</button>
-        <button data-sql="COMMIT">COMMIT</button>
-        <button data-sql="ROLLBACK">ROLLBACK</button>
+        <button id="run" class="primary" title="Ctrl+Enter">Run statement</button>
+        <button id="runall" title="Ctrl+Shift+Enter">Run all</button>
+        <button id="explain" title="Show the plan of the statement at the cursor">Explain</button>
+        <span class="sep"></span>
+        <button id="btn-begin">BEGIN</button>
+        <button id="btn-commit">COMMIT</button>
+        <button id="btn-rollback">ROLLBACK</button>
+        <span id="cur" class="muted"></span>
       </div>
-      <div id="out"></div>
+      <div class="editor"><div id="back"></div><textarea id="sql" spellcheck="false" wrap="soft"></textarea></div>
+      <div id="out" style="margin-top:12px"></div>
     </div>
   </section>
 
@@ -132,12 +190,23 @@ pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow:
     <div id="treeview"></div>
     <div id="treepage"></div>
   </section>
+
+  <section id="tab-crash" hidden>
+    <p class="lead">What if the process were killed right now? This copies the data file and the log exactly as they are at this moment, and recovers the copy in a temporary folder. Your database is not touched. Tip: run BEGIN and an INSERT on the Query tab, then press the button without committing.</p>
+    <div class="toolbar"><button id="crash" class="danger">Simulate a crash now</button></div>
+    <div id="crash-out"></div>
+  </section>
 </main>
 
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
-const state = { tab: "query", indexes: [], selected: null };
+const state = { tab: "query", tables: [], indexes: [], selected: null, inTx: false, busy: false };
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage may be off */ } },
+};
 
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -162,7 +231,18 @@ async function api(path, body) {
   return data;
 }
 
-function setTx(inTx) { $("#tx").hidden = !inTx; }
+function setTx(inTx) {
+  state.inTx = inTx;
+  $("#tx").hidden = !inTx;
+  $("#btn-begin").disabled = inTx;
+  $("#btn-commit").disabled = !inTx;
+  $("#btn-rollback").disabled = !inTx;
+}
+
+function brief(sql, n = 90) {
+  const one = sql.replace(/--[^\n]*/g, " ").replace(/\s+/g, " ").trim();
+  return one.length > n ? one.slice(0, n - 1) + "…" : one;
+}
 
 // ---- tabs
 function show(tab) {
@@ -174,104 +254,357 @@ function show(tab) {
 }
 for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => show(b.dataset.tab));
 
-// ---- query tab
-function fmtCell(v, type) {
-  if (v === null) return el("span", { class: "null" }, "NULL");
-  if (type === "FLOAT" && typeof v === "number" && Number.isInteger(v)) return v.toFixed(1);
-  return String(v);
+// ---- splitting the editor text into statements
+// A piece runs from the end of the previous semicolon to its own semicolon.
+// Strings in single quotes and comments that start with two minus signs are
+// skipped, so a semicolon inside them does not end a statement.
+function splitScript(text) {
+  const cuts = [];
+  const n = text.length;
+  let start = 0, i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (c === "'") {
+      i++;
+      while (i < n) {
+        if (text[i] === "'") { if (text[i + 1] === "'") { i += 2; continue; } break; }
+        i++;
+      }
+      i++;
+    } else if (c === "-" && text[i + 1] === "-") {
+      while (i < n && text[i] !== "\n") i++;
+    } else if (c === ";") {
+      cuts.push([start, i + 1]);
+      start = i + 1;
+      i++;
+    } else {
+      i++;
+    }
+  }
+  if (start < n) cuts.push([start, n]);
+  return cuts.map(([from, to]) => {
+    const raw = text.slice(from, to);
+    const s = from + (raw.length - raw.trimStart().length);
+    const blank = raw.replace(/--[^\n]*/g, "").replace(/;/g, "").trim() === "";
+    return { from, to, s, blank, sql: text.slice(s, to).replace(/;\s*$/, ""), line: text.slice(0, s).split("\n").length - 1 };
+  });
 }
 
-function renderResult(r) {
-  if (!r.columns) return el("div", { class: "tag" }, r.tag);
-  const num = r.columns.map(c => c.type === "INT" || c.type === "FLOAT");
-  const head = el("tr", {}, r.columns.map(c => el("th", { title: c.type }, c.name)));
-  const rows = (r.rows || []).map(row =>
-    el("tr", {}, row.map((v, i) => el("td", { class: num[i] ? "num" : "" }, fmtCell(v, r.columns[i].type)))));
-  const note = r.tag + (r.truncated ? " (only the first " + r.rows.length + " rows are shown)" : "");
-  return el("div", { class: "result" },
-    el("table", {}, el("thead", {}, head), el("tbody", {}, rows)),
-    el("div", { class: "tag" }, note));
+function pieceAt(list, pos, text) {
+  const real = list.filter(p => !p.blank);
+  if (!real.length) return null;
+  const hit = real.find(p => pos >= p.s && pos <= p.to);
+  if (hit) return hit;
+  const before = real.filter(p => p.to < pos).pop();
+  const after = real.find(p => p.s > pos);
+  if (before && (!after || !text.slice(before.to, pos).includes("\n"))) return before;
+  return after || before;
 }
 
-function renderError(e, sql) {
+// ---- the editor
+const EXAMPLE = "-- Ctrl+Enter runs the statement under the cursor. Ctrl+Shift+Enter runs everything.\n";
+
+function currentPiece() {
+  const ta = $("#sql");
+  return pieceAt(splitScript(ta.value), ta.selectionStart, ta.value);
+}
+
+function updateView() {
+  const ta = $("#sql"), back = $("#back");
+  const text = ta.value;
+  const hasSel = ta.selectionStart !== ta.selectionEnd;
+  const p = hasSel ? null : currentPiece();
+  back.replaceChildren();
+  if (p) back.append(text.slice(0, p.s), el("mark", {}, text.slice(p.s, p.to)), text.slice(p.to));
+  else back.append(text);
+  back.append("\n");
+  back.scrollTop = ta.scrollTop;
+  $("#cur").textContent = hasSel ? "the selection will run" : p ? "at cursor: " + brief(p.sql, 60) : "";
+  $("#run").textContent = hasSel ? "Run selection" : "Run statement";
+}
+
+function persistEditor() { store.set("dbengine.editor", $("#sql").value); }
+
+function insertText(t) {
+  const ta = $("#sql");
+  ta.setRangeText(t, ta.selectionStart, ta.selectionEnd, "end");
+  ta.focus();
+  updateView();
+  persistEditor();
+}
+
+function setEditor(text) {
+  $("#sql").value = text;
+  updateView();
+  persistEditor();
+}
+
+$("#sql").addEventListener("input", () => { updateView(); persistEditor(); });
+$("#sql").addEventListener("scroll", () => { $("#back").scrollTop = $("#sql").scrollTop; });
+document.addEventListener("selectionchange", () => { if (document.activeElement === $("#sql")) updateView(); });
+$("#sql").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    if (e.shiftKey) runAll(); else runCurrent();
+  }
+});
+
+// ---- running statements
+function guard(sql) {
+  const s = sql.replace(/--[^\n]*/g, "").trim().toLowerCase();
+  if (/^(delete|update)\b/.test(s) && !/\bwhere\b/.test(s)) {
+    return "This " + s.split(/\s+/)[0].toUpperCase() + " has no WHERE, so it changes every row of the table. Run it?";
+  }
+  if (/^drop\b/.test(s)) return "This removes " + s.split(/\s+/).slice(1, 3).join(" ") + " for good. Run it?";
+  return null;
+}
+
+function renderError(e, sql, lineOffset) {
   const box = el("div", { class: "error" }, el("div", {}, "error: " + e.message));
   if (e.line) {
     const line = (sql.split("\n")[e.line - 1] || "").replace(/\t/g, " ");
-    const w = String(e.line).length;
-    box.append(el("pre", {}, " " + e.line + " | " + line + "\n " + " ".repeat(w) + " | " + " ".repeat(Math.max(0, e.col - 1)) + "^"));
+    const num = String(e.line + lineOffset);
+    box.append(el("pre", {}, " " + num + " | " + line + "\n " + " ".repeat(num.length) + " | " + " ".repeat(Math.max(0, e.col - 1)) + "^"));
   }
   return box;
 }
 
-function currentSQL() {
-  const ta = $("#sql");
-  const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
-  return sel.trim() ? sel : ta.value;
+function cmp(a, b) {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
 }
 
-async function runSQL(sql) {
-  const out = $("#out");
-  out.replaceChildren(el("div", { class: "muted" }, "running..."));
-  let data;
-  try {
-    data = await api("/api/exec", { sql });
-  } catch (e) {
-    out.replaceChildren(el("div", { class: "error" }, e.message));
-    return;
+function csvOf(cols, rows) {
+  const q = v => { const s = v === null ? "" : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return [cols.map(c => q(c.name)).join(",")].concat(rows.map(r => r.map(q).join(","))).join("\n") + "\n";
+}
+
+function flash(btn, text) {
+  const old = btn.textContent;
+  btn.textContent = text;
+  setTimeout(() => { btn.textContent = old; }, 1200);
+}
+
+function renderResult(r) {
+  if (!r.columns) return el("div", { class: "muted" }, r.tag);
+  const cols = r.columns, all = r.rows || [];
+  const isNum = cols.map(c => c.type === "INT" || c.type === "FLOAT");
+  let sortCol = -1, dir = 0, needle = "";
+  let view = all.map((row, i) => ({ row, i }));
+
+  const tbody = el("tbody");
+  const count = el("span", { class: "muted" });
+  const heads = cols.map((c, i) => el("th", { title: c.type + ". Click to sort.", onclick: () => {
+    if (sortCol !== i) { sortCol = i; dir = 1; } else if (dir === 1) { dir = -1; } else { sortCol = -1; dir = 0; }
+    draw();
+  } }, c.name, el("small", {}, c.type)));
+
+  function visible() {
+    let v = all.map((row, i) => ({ row, i }));
+    if (needle) v = v.filter(x => x.row.some(c => c !== null && String(c).toLowerCase().includes(needle)));
+    if (sortCol >= 0) {
+      v.sort((x, y) => {
+        const a = x.row[sortCol], b = y.row[sortCol];
+        if (a === null && b === null) return 0;
+        if (a === null) return 1;
+        if (b === null) return -1;
+        return cmp(a, b) * dir;
+      });
+    }
+    return v;
   }
-  setTx(data.inTx);
-  const parts = data.results.map(renderResult);
-  if (data.error) parts.push(renderError(data.error, sql));
-  parts.push(el("div", { class: "muted" }, data.ms.toFixed(1) + " ms"));
-  out.replaceChildren(...parts);
+
+  function draw() {
+    view = visible();
+    heads.forEach((h, i) => {
+      h.classList.toggle("sorted", i === sortCol);
+      const arrow = h.querySelector("i");
+      if (arrow) arrow.remove();
+      if (i === sortCol) h.prepend(el("i", {}, dir === 1 ? "▲ " : "▼ "));
+    });
+    tbody.replaceChildren(...view.map(x => el("tr", {},
+      el("td", { class: "rn" }, x.i + 1),
+      x.row.map((v, j) => el("td", { class: isNum[j] ? "num" : "" },
+        v === null ? el("span", { class: "null" }, "NULL")
+          : (cols[j].type === "FLOAT" && typeof v === "number" && Number.isInteger(v)) ? v.toFixed(1) : String(v))))));
+    count.textContent = (needle ? view.length + " of " : "") + all.length + " rows" + (r.truncated ? " (more rows exist, only the first " + all.length + " are shown)" : "");
+  }
+
+  const filter = el("input", { type: "text", placeholder: "Filter rows", oninput: e => { needle = e.target.value.toLowerCase(); draw(); } });
+  const copy = el("button", { onclick: async () => {
+    const tsv = [cols.map(c => c.name).join("\t")].concat(view.map(x => x.row.map(v => v === null ? "" : String(v)).join("\t"))).join("\n");
+    try { await navigator.clipboard.writeText(tsv); flash(copy, "Copied"); } catch (e) { flash(copy, "Copy failed"); }
+  } }, "Copy");
+  const csv = el("button", { onclick: () => {
+    const blob = new Blob([csvOf(cols, view.map(x => x.row))], { type: "text/csv" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: "result.csv" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } }, "CSV");
+
+  draw();
+  return el("div", {},
+    el("div", { class: "rtools" }, count, filter, copy, csv),
+    el("div", { class: "grid" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "#"), heads)), tbody)));
+}
+
+function addHistory(sql) {
+  const one = sql.trim();
+  if (!one) return;
+  let h = store.get("dbengine.history", []).filter(x => x !== one);
+  h.unshift(one);
+  store.set("dbengine.history", h.slice(0, 30));
+  renderHistory();
+}
+
+function renderHistory() {
+  const h = store.get("dbengine.history", []);
+  $("#history").replaceChildren(...(h.length
+    ? h.slice(0, 15).map(s => el("div", { class: "hist", title: s, onclick: () => { setEditor(s + ";"); } }, brief(s, 40)))
+    : [el("div", { class: "muted" }, "Nothing yet.")]),
+    h.length ? el("button", { class: "link", onclick: () => { store.set("dbengine.history", []); renderHistory(); } }, "clear") : null);
+}
+
+// runPieces runs statements one after another, each in its own card, and
+// stops at the first error. A piece is { sql, line }.
+async function runPieces(pieces) {
+  if (state.busy || !pieces.length) return;
+  state.busy = true;
+  const out = $("#out");
+  out.replaceChildren();
+  try {
+    for (const p of pieces) {
+      const why = guard(p.sql);
+      if (why && !confirm(why)) { out.append(el("div", { class: "muted" }, "Cancelled.")); break; }
+
+      const body = el("div", { class: "body" }, el("span", { class: "muted" }, "running..."));
+      const meta = el("span", { class: "muted" });
+      const card = el("div", { class: "card" }, el("div", { class: "stmt" }, el("code", { title: p.sql }, brief(p.sql, 140)), meta), body);
+      out.append(card);
+
+      let data;
+      try {
+        data = await api("/api/exec", { sql: p.sql });
+      } catch (e) {
+        card.classList.add("bad");
+        body.replaceChildren(el("div", { class: "error" }, e.message));
+        break;
+      }
+      setTx(data.inTx);
+      meta.textContent = data.ms.toFixed(1) + " ms";
+      const parts = data.results.map(renderResult);
+      if (data.error) { card.classList.add("bad"); parts.push(renderError(data.error, p.sql, p.line)); }
+      body.replaceChildren(...parts);
+      addHistory(p.sql);
+      if (data.error) break;
+    }
+  } finally {
+    state.busy = false;
+  }
   refreshSchema();
   if (state.tab === "storage") refreshStorage();
 }
 
-async function explainSQL() {
-  const sql = currentSQL();
+function runCurrent() {
+  const ta = $("#sql");
+  if (ta.selectionStart !== ta.selectionEnd) {
+    const base = ta.value.slice(0, ta.selectionStart).split("\n").length - 1;
+    const parts = splitScript(ta.value.slice(ta.selectionStart, ta.selectionEnd)).filter(p => !p.blank);
+    return runPieces(parts.map(p => ({ sql: p.sql, line: p.line + base })));
+  }
+  const p = currentPiece();
+  if (p) runPieces([p]);
+}
+
+function runAll() {
+  runPieces(splitScript($("#sql").value).filter(p => !p.blank));
+}
+
+async function explainCurrent() {
+  const p = currentPiece();
+  if (!p) return;
   const out = $("#out");
   try {
-    const data = await api("/api/explain", { sql });
+    const data = await api("/api/explain", { sql: p.sql });
     setTx(data.inTx);
-    out.replaceChildren(data.error ? renderError(data.error, sql) : el("pre", { class: "plan" }, data.plan));
+    out.replaceChildren(data.error ? renderError(data.error, p.sql, p.line) : el("pre", { class: "plan" }, data.plan));
   } catch (e) {
     out.replaceChildren(el("div", { class: "error" }, e.message));
   }
+}
+
+$("#run").addEventListener("click", runCurrent);
+$("#runall").addEventListener("click", runAll);
+$("#explain").addEventListener("click", explainCurrent);
+$("#btn-begin").addEventListener("click", () => runPieces([{ sql: "BEGIN", line: 0 }]));
+$("#btn-commit").addEventListener("click", () => runPieces([{ sql: "COMMIT", line: 0 }]));
+$("#btn-rollback").addEventListener("click", () => runPieces([{ sql: "ROLLBACK", line: 0 }]));
+
+// ---- the sidebar
+const TYPE_ICON = { INT: "123", FLOAT: "1.5", TEXT: "abc", BOOL: "t/f" };
+
+function sampleScript() {
+  const cities = ["Nairobi", "Eldoret", "Mombasa", "Kisumu"];
+  const names = ["Amina", "Brian", "Cheri", "David", "Esther", "Felix", "Grace", "Hassan", "Irene", "James", "Kevin", "Lucy"];
+  const status = ["paid", "pending", "refunded"];
+  const orders = [];
+  for (let i = 1; i <= 40; i++) orders.push("(" + i + ", " + (1 + (i * 7) % 12) + ", " + (10 + (i * 37) % 200) + ".5, '" + status[i % 3] + "')");
+  return [
+    "CREATE TABLE customers (id INT PRIMARY KEY, name TEXT NOT NULL, city TEXT);",
+    "INSERT INTO customers VALUES " + names.map((n, i) => "(" + (i + 1) + ", '" + n + "', '" + cities[i % 4] + "')").join(", ") + ";",
+    "CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT NOT NULL, amount FLOAT, status TEXT);",
+    "INSERT INTO orders VALUES " + orders.join(", ") + ";",
+    "",
+    "-- revenue of paid orders by city",
+    "SELECT c.city, COUNT(*) AS orders, SUM(o.amount) AS revenue",
+    "FROM customers AS c JOIN orders AS o ON o.customer_id = c.id",
+    "WHERE o.status = 'paid'",
+    "GROUP BY c.city",
+    "ORDER BY revenue DESC;",
+  ].join("\n");
+}
+
+function renderSchema() {
+  const f = $("#filter").value.trim().toLowerCase();
+  const tables = state.tables.filter(t => !f || t.name.toLowerCase().includes(f) || t.columns.some(c => c.name.toLowerCase().includes(f)));
+  if (!state.tables.length) {
+    $("#schema").replaceChildren(
+      el("div", { class: "muted" }, "No tables yet."),
+      el("button", { class: "primary", style: "margin-top:8px", onclick: () => { setEditor(sampleScript()); runAll(); } }, "Create sample data"));
+    return;
+  }
+  $("#schema").replaceChildren(...tables.map(t => {
+    const open = el("div", { class: "tbl" });
+    const list = el("ul", {},
+      t.columns.map(c => el("li", { title: "Insert " + c.name, onclick: () => insertText(c.name) },
+        el("span", { class: "ty" }, TYPE_ICON[c.type] || c.type), c.name, c.notNull ? el("span", { class: "muted" }, "!") : null)),
+      t.indexes.map(i => el("li", { title: "Show this index as a tree", onclick: () => { show("tree"); $("#ix").value = i.name; loadTree(); } },
+        el("span", { class: "ty" }, "idx"), i.name)));
+    const head = el("div", { class: "th", onclick: () => { list.hidden = !list.hidden; } },
+      el("b", {}, t.name),
+      el("button", { class: "link", title: "SELECT * FROM " + t.name, onclick: ev => {
+        ev.stopPropagation();
+        setEditor("SELECT * FROM " + t.name + " LIMIT 100;");
+        runAll();
+      } }, "Preview"));
+    open.append(head, list);
+    return open;
+  }));
 }
 
 async function refreshSchema() {
   let data;
   try { data = await api("/api/schema"); } catch (e) { $("#schema").replaceChildren(el("div", { class: "error" }, e.message)); return; }
   setTx(data.inTx);
-  state.indexes = [];
-  const items = data.tables.map(t => {
-    for (const i of t.indexes) state.indexes.push(i.name);
-    return el("details", { open: true },
-      el("summary", {}, t.name, " ",
-        el("button", { class: "link", title: "SELECT * FROM " + t.name, onclick: ev => {
-          ev.preventDefault();
-          $("#sql").value = "SELECT * FROM " + t.name + " LIMIT 100;";
-          runSQL($("#sql").value);
-        } }, "open")),
-      el("ul", {},
-        t.columns.map(c => el("li", {}, c.name + " " + c.type + (c.notNull ? " NOT NULL" : ""))),
-        t.indexes.map(i => el("li", {}, el("button", { class: "link", onclick: () => { show("tree"); $("#ix").value = i.name; loadTree(); } },
-          "index " + i.name + " (" + i.column + ")")))));
-  });
-  $("#schema").replaceChildren(...(items.length ? items : [el("div", { class: "muted" }, "No tables yet.")]));
+  state.tables = data.tables;
+  state.indexes = data.tables.flatMap(t => t.indexes.map(i => i.name));
+  renderSchema();
 }
-
-$("#run").addEventListener("click", () => runSQL(currentSQL()));
-$("#explain").addEventListener("click", explainSQL);
-for (const b of document.querySelectorAll("button[data-sql]")) b.addEventListener("click", () => runSQL(b.dataset.sql));
-$("#sql").addEventListener("keydown", e => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSQL(currentSQL()); }
-});
+$("#filter").addEventListener("input", renderSchema);
 
 // ---- storage tab
 const KINDS = [["heap", "table rows"], ["catalog", "catalog"], ["leaf", "index leaf"], ["internal", "index node"], ["meta", "index meta"], ["unused", "unused"]];
-$("#legend").replaceChildren(...KINDS.map(([k, label]) => el("span", {}, el("i", { class: "pg k-" + k, style: "" }), label)),
+$("#legend").replaceChildren(...KINDS.map(([k, label]) => el("span", {}, el("i", { class: "pg k-" + k }), label)),
   el("span", {}, "outlined: in the pool"), el("span", {}, "red dot: changed, not yet in the file"));
 
 function kv(pairs) {
@@ -299,7 +632,7 @@ async function refreshStorage() {
 
   const rows = s.frames.map(f => el("tr", {},
     el("td", {}, f.frame), el("td", {}, f.used ? f.page : "free"), el("td", {}, f.used ? f.pins : ""), el("td", {}, f.used && f.dirty ? "yes" : "")));
-  $("#frames").replaceChildren(el("table", {},
+  $("#frames").replaceChildren(el("table", { class: "plain" },
     el("thead", {}, el("tr", {}, ["frame", "page", "pins", "changed"].map(h => el("th", {}, h)))), el("tbody", {}, rows)));
 }
 
@@ -323,7 +656,7 @@ function renderPage(d) {
   ])];
   if (d.error) parts.push(el("div", { class: "error" }, d.error));
   if (d.slots) {
-    parts.push(el("table", {},
+    parts.push(el("table", { class: "plain" },
       el("thead", {}, el("tr", {}, ["slot", "offset", "length", "bytes"].map(h => el("th", {}, h)))),
       el("tbody", {}, d.slots.map(s => el("tr", {},
         el("td", {}, s.slot), el("td", {}, s.offset), el("td", {}, s.length),
@@ -332,7 +665,7 @@ function renderPage(d) {
   if (d.node) {
     const n = d.node;
     if (n.leaf) {
-      parts.push(el("table", {},
+      parts.push(el("table", { class: "plain" },
         el("thead", {}, el("tr", {}, [el("th", {}, "key"), el("th", {}, "row (page,slot)")])),
         el("tbody", {}, (n.keys || []).map((k, i) => el("tr", {}, el("td", { class: "num" }, k), el("td", {}, n.rids[i]))))));
     } else {
@@ -341,7 +674,7 @@ function renderPage(d) {
         rows.push(el("tr", {}, el("td", {}, "child " + i), el("td", {}, el("button", { class: "link", onclick: () => showPage(c) }, "page " + c))));
         if (i < n.keys.length) rows.push(el("tr", {}, el("td", { colspan: 2, class: "muted" }, "keys from " + n.keys[i] + " go to the right")));
       });
-      parts.push(el("table", {}, el("tbody", {}, rows)));
+      parts.push(el("table", { class: "plain" }, el("tbody", {}, rows)));
     }
   }
   return el("div", {}, parts);
@@ -384,6 +717,59 @@ async function loadTree() {
 }
 $("#load-tree").addEventListener("click", loadTree);
 
+// ---- crash test tab
+function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+async function simulateCrash() {
+  const box = $("#crash-out");
+  box.replaceChildren(el("div", { class: "muted" }, "copying the files and recovering the copy..."));
+  let r;
+  try { r = await api("/api/crash", {}); } catch (e) { box.replaceChildren(el("div", { class: "error" }, e.message)); return; }
+  const rc = r.recovery;
+  const story = [];
+  story.push(el("p", {}, "The log holds " + plural(r.logRecords, "record", "records") + " (" + r.logBytes + " bytes) from " + plural(r.transactionsTotal, "transaction", "transactions") + " since the last checkpoint."));
+  if (rc.unfinished > 0) {
+    story.push(el("p", {}, el("b", {}, plural(rc.unfinished, "transaction was", "transactions were") + " still open. "),
+      "Recovery rolls " + (rc.unfinished === 1 ? "it" : "them") + " back from the saved copies of the pages (" + plural(rc.undone, "page", "pages") + "). Their changes are gone."));
+  }
+  if (rc.redone > 0) {
+    story.push(el("p", {}, plural(rc.redone, "page", "pages") + " held changes that only the log knew about. Recovery writes them into the file, so committed work is not lost."));
+  }
+  if (rc.unfinished === 0 && rc.redone === 0) story.push(el("p", {}, "The file and the log already agree, so recovery has nothing to do."));
+  story.push(el("p", {}, "Recovery changed " + r.pagesChanged + " of " + r.pagesAfter + " pages of the file."));
+
+  const parts = [el("div", { class: "story" }, story)];
+  if (r.error) parts.unshift(el("div", { class: "error" }, "Recovery of the copy failed: " + r.error));
+
+  if (r.tables.length) {
+    parts.push(el("h3", {}, "Rows after the crash"));
+    parts.push(el("table", { class: "plain" },
+      el("thead", {}, el("tr", {}, ["table", "rows now", "rows after recovery", ""].map(h => el("th", {}, h)))),
+      el("tbody", {}, r.tables.map(t => el("tr", {},
+        el("td", {}, t.name),
+        el("td", { class: "num" }, t.live < 0 ? "missing" : t.live),
+        el("td", { class: "num" }, t.recovered < 0 ? "missing" : t.recovered),
+        el("td", { class: t.live === t.recovered ? "muted" : "chg" },
+          t.live === t.recovered ? "same" : "differs: uncommitted changes would be lost"))))));
+  }
+
+  if (r.transactions.length) {
+    parts.push(el("h3", {}, "Transactions in the log" + (r.transactionsTotal > r.transactions.length ? " (the latest " + r.transactions.length + ")" : "")));
+    const action = { committed: "replayed into the file", aborted: "replayed as rolled back", unfinished: "rolled back by recovery" };
+    parts.push(el("table", { class: "plain" },
+      el("thead", {}, el("tr", {}, ["transaction", "state in the log", "pages", "recovery"].map(h => el("th", {}, h)))),
+      el("tbody", {}, r.transactions.slice().reverse().map(t => el("tr", {},
+        el("td", {}, t.tx), el("td", {}, el("span", { class: "pill " + t.outcome }, t.outcome)), el("td", { class: "num" }, t.pages), el("td", {}, action[t.outcome]))))));
+  }
+  box.replaceChildren(...parts);
+}
+$("#crash").addEventListener("click", simulateCrash);
+
+// ---- start
+$("#sql").value = store.get("dbengine.editor", "") || EXAMPLE;
+setTx(false);
+updateView();
+renderHistory();
 refreshSchema();
 </script>
 </body>

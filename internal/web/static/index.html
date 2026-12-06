@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dbengine</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #1b1f24; --muted: #6a737d; --line: #d0d7de; --panel: #f6f8fa;
+  --accent: #0969da; --err: #cf222e; --ok: #1a7f37;
+  --heap: #4c8dd6; --catalog: #8b949e; --leaf: #3fa66b; --internal: #e08a2e; --meta: #9b6bd6; --unused: #d8dde3; --damaged: #cf222e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --panel: #161b22;
+    --accent: #58a6ff; --err: #ff7b72; --ok: #3fb950;
+    --heap: #3b77b8; --catalog: #6e7681; --leaf: #2f8a57; --internal: #bd7424; --meta: #7d54b3; --unused: #2a3038; --damaged: #ff7b72;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; }
+nav { display: flex; gap: 4px; }
+nav button { border: 0; background: none; color: var(--muted); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+nav button.on { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
+.badge { background: var(--internal); color: #fff; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+main { padding: 16px; }
+button, select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+.muted { color: var(--muted); }
+code, pre, textarea, td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+
+/* query tab */
+#tab-query { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
+#schema { border-right: 1px solid var(--line); padding-right: 12px; overflow: auto; max-height: calc(100vh - 100px); }
+#schema details { margin-bottom: 8px; }
+#schema summary { cursor: pointer; font-weight: 600; }
+#schema ul { margin: 4px 0 0; padding-left: 18px; list-style: none; }
+#schema li { color: var(--muted); }
+#sql { width: 100%; height: 150px; resize: vertical; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.toolbar { display: flex; gap: 8px; margin: 8px 0 12px; flex-wrap: wrap; align-items: center; }
+.result { margin-bottom: 14px; overflow: auto; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+th { background: var(--panel); position: sticky; top: 0; }
+td.num { text-align: right; }
+.null { color: var(--muted); font-style: italic; }
+.tag { color: var(--muted); margin-top: 4px; }
+.error { color: var(--err); border-left: 3px solid var(--err); padding: 4px 10px; margin-bottom: 10px; }
+.error pre { margin: 6px 0 0; }
+pre.plan { background: var(--panel); padding: 8px; border-radius: 6px; overflow: auto; }
+
+/* storage tab */
+#map { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0; }
+.pg { width: 18px; height: 18px; padding: 0; border-radius: 3px; border: 2px solid transparent; position: relative; }
+.pg.k-heap { background: var(--heap); } .pg.k-catalog { background: var(--catalog); }
+.pg.k-leaf { background: var(--leaf); } .pg.k-internal { background: var(--internal); }
+.pg.k-meta { background: var(--meta); } .pg.k-unused { background: var(--unused); }
+.pg.k-damaged { background: var(--damaged); }
+.pg.res { border-color: var(--fg); }
+.pg.dirty::after { content: ""; position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--err); border-radius: 50%; }
+.pg.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 16px; }
+@media (max-width: 900px) { .cols, #tab-query { grid-template-columns: 1fr; } }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 8px 0; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; }
+
+/* tree tab */
+#treeview { overflow: auto; padding: 12px 0; }
+.tnode { display: flex; flex-direction: column; align-items: center; }
+.kids { display: flex; gap: 10px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tbox { text-align: center; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--panel); min-width: 70px; cursor: pointer; font: inherit; }
+.tbox.leaf { border-color: var(--leaf); } .tbox.internal { border-color: var(--internal); }
+.tbox small { display: block; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>dbengine</h1>
+  <nav>
+    <button data-tab="query" class="on">Query</button>
+    <button data-tab="storage">Storage</button>
+    <button data-tab="tree">Index tree</button>
+  </nav>
+  <span id="tx" class="badge" hidden>transaction open</span>
+</header>
+
+<main>
+  <section id="tab-query">
+    <aside id="schema"></aside>
+    <div>
+      <textarea id="sql" spellcheck="false" placeholder="Type SQL. Ctrl+Enter runs it. Select some text to run only that."></textarea>
+      <div class="toolbar">
+        <button id="run" class="primary">Run</button>
+        <button id="explain">Explain</button>
+        <span class="muted">|</span>
+        <button data-sql="BEGIN">BEGIN</button>
+        <button data-sql="COMMIT">COMMIT</button>
+        <button data-sql="ROLLBACK">ROLLBACK</button>
+      </div>
+      <div id="out"></div>
+    </div>
+  </section>
+
+  <section id="tab-storage" hidden>
+    <div class="toolbar">
+      <button id="refresh-storage">Refresh</button>
+      <button id="checkpoint">Checkpoint</button>
+      <span id="storage-msg" class="muted"></span>
+    </div>
+    <div id="storage-sum"></div>
+    <div class="legend" id="legend"></div>
+    <div id="map"></div>
+    <div class="cols">
+      <div><h3>Buffer pool</h3><div id="frames"></div></div>
+      <div><h3>Page</h3><div id="pagedetail" class="muted">Click a page in the map.</div></div>
+    </div>
+  </section>
+
+  <section id="tab-tree" hidden>
+    <div class="toolbar">
+      <select id="ix"></select>
+      <button id="load-tree">Show</button>
+      <span id="tree-sum" class="muted"></span>
+    </div>
+    <div id="treeview"></div>
+    <div id="treepage"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const state = { tab: "query", indexes: [], selected: null };
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) {
+    if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  }
+  return e;
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const res = await fetch(path, opt);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function setTx(inTx) { $("#tx").hidden = !inTx; }
+
+// ---- tabs
+function show(tab) {
+  state.tab = tab;
+  for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== "tab-" + tab;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === tab);
+  if (tab === "storage") refreshStorage();
+  if (tab === "tree") fillIndexList();
+}
+for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => show(b.dataset.tab));
+
+// ---- query tab
+function fmtCell(v, type) {
+  if (v === null) return el("span", { class: "null" }, "NULL");
+  if (type === "FLOAT" && typeof v === "number" && Number.isInteger(v)) return v.toFixed(1);
+  return String(v);
+}
+
+function renderResult(r) {
+  if (!r.columns) return el("div", { class: "tag" }, r.tag);
+  const num = r.columns.map(c => c.type === "INT" || c.type === "FLOAT");
+  const head = el("tr", {}, r.columns.map(c => el("th", { title: c.type }, c.name)));
+  const rows = (r.rows || []).map(row =>
+    el("tr", {}, row.map((v, i) => el("td", { class: num[i] ? "num" : "" }, fmtCell(v, r.columns[i].type)))));
+  const note = r.tag + (r.truncated ? " (only the first " + r.rows.length + " rows are shown)" : "");
+  return el("div", { class: "result" },
+    el("table", {}, el("thead", {}, head), el("tbody", {}, rows)),
+    el("div", { class: "tag" }, note));
+}
+
+function renderError(e, sql) {
+  const box = el("div", { class: "error" }, el("div", {}, "error: " + e.message));
+  if (e.line) {
+    const line = (sql.split("\n")[e.line - 1] || "").replace(/\t/g, " ");
+    const w = String(e.line).length;
+    box.append(el("pre", {}, " " + e.line + " | " + line + "\n " + " ".repeat(w) + " | " + " ".repeat(Math.max(0, e.col - 1)) + "^"));
+  }
+  return box;
+}
+
+function currentSQL() {
+  const ta = $("#sql");
+  const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+  return sel.trim() ? sel : ta.value;
+}
+
+async function runSQL(sql) {
+  const out = $("#out");
+  out.replaceChildren(el("div", { class: "muted" }, "running..."));
+  let data;
+  try {
+    data = await api("/api/exec", { sql });
+  } catch (e) {
+    out.replaceChildren(el("div", { class: "error" }, e.message));
+    return;
+  }
+  setTx(data.inTx);
+  const parts = data.results.map(renderResult);
+  if (data.error) parts.push(renderError(data.error, sql));
+  parts.push(el("div", { class: "muted" }, data.ms.toFixed(1) + " ms"));
+  out.replaceChildren(...parts);
+  refreshSchema();
+  if (state.tab === "storage") refreshStorage();
+}
+
+async function explainSQL() {
+  const sql = currentSQL();
+  const out = $("#out");
+  try {
+    const data = await api("/api/explain", { sql });
+    setTx(data.inTx);
+    out.replaceChildren(data.error ? renderError(data.error, sql) : el("pre", { class: "plan" }, data.plan));
+  } catch (e) {
+    out.replaceChildren(el("div", { class: "error" }, e.message));
+  }
+}
+
+async function refreshSchema() {
+  let data;
+  try { data = await api("/api/schema"); } catch (e) { $("#schema").replaceChildren(el("div", { class: "error" }, e.message)); return; }
+  setTx(data.inTx);
+  state.indexes = [];
+  const items = data.tables.map(t => {
+    for (const i of t.indexes) state.indexes.push(i.name);
+    return el("details", { open: true },
+      el("summary", {}, t.name, " ",
+        el("button", { class: "link", title: "SELECT * FROM " + t.name, onclick: ev => {
+          ev.preventDefault();
+          $("#sql").value = "SELECT * FROM " + t.name + " LIMIT 100;";
+          runSQL($("#sql").value);
+        } }, "open")),
+      el("ul", {},
+        t.columns.map(c => el("li", {}, c.name + " " + c.type + (c.notNull ? " NOT NULL" : ""))),
+        t.indexes.map(i => el("li", {}, el("button", { class: "link", onclick: () => { show("tree"); $("#ix").value = i.name; loadTree(); } },
+          "index " + i.name + " (" + i.column + ")")))));
+  });
+  $("#schema").replaceChildren(...(items.length ? items : [el("div", { class: "muted" }, "No tables yet.")]));
+}
+
+$("#run").addEventListener("click", () => runSQL(currentSQL()));
+$("#explain").addEventListener("click", explainSQL);
+for (const b of document.querySelectorAll("button[data-sql]")) b.addEventListener("click", () => runSQL(b.dataset.sql));
+$("#sql").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSQL(currentSQL()); }
+});
+
+// ---- storage tab
+const KINDS = [["heap", "table rows"], ["catalog", "catalog"], ["leaf", "index leaf"], ["internal", "index node"], ["meta", "index meta"], ["unused", "unused"]];
+$("#legend").replaceChildren(...KINDS.map(([k, label]) => el("span", {}, el("i", { class: "pg k-" + k, style: "" }), label)),
+  el("span", {}, "outlined: in the pool"), el("span", {}, "red dot: changed, not yet in the file"));
+
+function kv(pairs) {
+  return el("dl", { class: "facts" }, pairs.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+}
+
+async function refreshStorage() {
+  let s;
+  try { s = await api("/api/storage"); } catch (e) { $("#storage-sum").replaceChildren(el("div", { class: "error" }, e.message)); return; }
+  const r = s.recovered;
+  const used = s.frames.filter(f => f.used).length;
+  const dirty = s.frames.filter(f => f.used && f.dirty).length;
+  $("#storage-sum").replaceChildren(kv([
+    ["pages in the file", s.totalPages + (s.truncated ? " (the map shows the first " + s.pages.length + ")" : "")],
+    ["buffer pool", used + " of " + s.poolSize + " frames in use, " + dirty + " changed"],
+    ["log", s.logBytes + " bytes, " + s.logSynced + " synced"],
+    ["recovery at open", r.committed + " committed, " + r.aborted + " aborted, " + r.unfinished + " unfinished; " + r.redone + " pages redone, " + r.undone + " undone"],
+  ]));
+
+  $("#map").replaceChildren(...s.pages.map(p => el("button", {
+    class: "pg k-" + p.kind + (p.resident ? " res" : "") + (p.dirty ? " dirty" : "") + (state.selected === p.id ? " sel" : ""),
+    title: "page " + p.id + ": " + p.kind + (p.owner ? " of " + p.owner : "") + ", " + p.entries + " entries, " + p.fill + "% full",
+    onclick: () => showPage(p.id),
+  })));
+
+  const rows = s.frames.map(f => el("tr", {},
+    el("td", {}, f.frame), el("td", {}, f.used ? f.page : "free"), el("td", {}, f.used ? f.pins : ""), el("td", {}, f.used && f.dirty ? "yes" : "")));
+  $("#frames").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ["frame", "page", "pins", "changed"].map(h => el("th", {}, h)))), el("tbody", {}, rows)));
+}
+
+async function showPage(id) {
+  state.selected = id;
+  let d;
+  try { d = await api("/api/page?id=" + id); } catch (e) { $("#pagedetail").replaceChildren(el("div", { class: "error" }, e.message)); return; }
+  const target = state.tab === "tree" ? $("#treepage") : $("#pagedetail");
+  target.replaceChildren(renderPage(d));
+  if (state.tab === "storage") refreshStorage();
+}
+
+function renderPage(d) {
+  const parts = [el("h3", {}, "Page " + d.id + ": " + d.kind), kv([
+    ["belongs to", d.owner || "nothing"],
+    ["entries", d.entries],
+    ["fill", d.fill + "%"],
+    ["next page", d.next != null ? d.next : "none"],
+    ["in the pool", d.resident ? "yes, " + d.pins + " pins" + (d.dirty ? ", changed" : "") : "no"],
+    ["first bytes", el("code", {}, d.head)],
+  ])];
+  if (d.error) parts.push(el("div", { class: "error" }, d.error));
+  if (d.slots) {
+    parts.push(el("table", {},
+      el("thead", {}, el("tr", {}, ["slot", "offset", "length", "bytes"].map(h => el("th", {}, h)))),
+      el("tbody", {}, d.slots.map(s => el("tr", {},
+        el("td", {}, s.slot), el("td", {}, s.offset), el("td", {}, s.length),
+        el("td", { class: "mono" }, s.deleted ? el("span", { class: "null" }, "deleted") : s.preview))))));
+  }
+  if (d.node) {
+    const n = d.node;
+    if (n.leaf) {
+      parts.push(el("table", {},
+        el("thead", {}, el("tr", {}, [el("th", {}, "key"), el("th", {}, "row (page,slot)")])),
+        el("tbody", {}, (n.keys || []).map((k, i) => el("tr", {}, el("td", { class: "num" }, k), el("td", {}, n.rids[i]))))));
+    } else {
+      const rows = [];
+      (n.children || []).forEach((c, i) => {
+        rows.push(el("tr", {}, el("td", {}, "child " + i), el("td", {}, el("button", { class: "link", onclick: () => showPage(c) }, "page " + c))));
+        if (i < n.keys.length) rows.push(el("tr", {}, el("td", { colspan: 2, class: "muted" }, "keys from " + n.keys[i] + " go to the right")));
+      });
+      parts.push(el("table", {}, el("tbody", {}, rows)));
+    }
+  }
+  return el("div", {}, parts);
+}
+
+$("#refresh-storage").addEventListener("click", refreshStorage);
+$("#checkpoint").addEventListener("click", async () => {
+  try { await api("/api/checkpoint", {}); $("#storage-msg").textContent = "checkpoint done"; }
+  catch (e) { $("#storage-msg").textContent = e.message; }
+  refreshStorage();
+});
+
+// ---- index tree tab
+function fillIndexList() {
+  const sel = $("#ix");
+  const keep = sel.value;
+  sel.replaceChildren(...state.indexes.map(n => el("option", { value: n }, n)));
+  if (keep && state.indexes.includes(keep)) sel.value = keep;
+  if (!state.indexes.length) $("#treeview").replaceChildren(el("div", { class: "muted" }, "No indexes yet. A PRIMARY KEY creates one."));
+}
+
+async function loadTree() {
+  const name = $("#ix").value;
+  if (!name) return;
+  let t;
+  try { t = await api("/api/tree?index=" + encodeURIComponent(name)); } catch (e) { $("#treeview").replaceChildren(el("div", { class: "error" }, e.message)); return; }
+  $("#tree-sum").textContent = t.table + "(" + t.column + "): " + t.keys + " keys, height " + t.height + ", " + (t.valid ? "checked, no problems" : "PROBLEM: " + t.problem) + (t.truncated ? ", drawing is cut short" : "");
+  const byPage = new Map(t.nodes.map(n => [n.page, n]));
+  const box = n => el("button", { class: "tbox " + (n.leaf ? "leaf" : "internal"), onclick: () => showPage(n.page) },
+    "page " + n.page,
+    n.leaf
+      ? [el("small", {}, n.count + " keys"), el("small", {}, n.count ? n.min + " .. " + n.max : "empty"), n.next != null ? el("small", {}, "next: " + n.next) : null]
+      : el("small", {}, (n.keys.length > 6 ? n.keys.slice(0, 6).join(" | ") + " ..." : n.keys.join(" | "))));
+  const draw = n => el("div", { class: "tnode" }, box(n),
+    n.children && n.children.length
+      ? el("div", { class: "kids" }, n.children.map(c => byPage.has(c) ? draw(byPage.get(c)) : el("div", { class: "tnode" }, el("div", { class: "tbox" }, "..."))))
+      : null);
+  $("#treeview").replaceChildren(t.nodes.length ? draw(t.nodes[0]) : el("div", { class: "muted" }, "empty"));
+  $("#treepage").replaceChildren();
+}
+$("#load-tree").addEventListener("click", loadTree);
+
+refreshSchema();
+</script>
+</body>
+</html>

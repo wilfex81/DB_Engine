@@ -56,6 +56,20 @@ The engine never prints. A query returns column names, types and values, so any 
 
 A database is two files: `my.db` and `my.db.wal`. Opening runs recovery, so a killed process needs no manual repair.
 
+## Web interface
+
+```bash
+dbengine -http 127.0.0.1:8080 my.db
+```
+
+Open the address in a browser. The Query tab runs SQL and shows plans. The Storage tab draws every page of the file, colored by what it belongs to, with the buffer pool, the log and what recovery did when the database opened. Click a page to see its rows or its tree entries. The Index tree tab draws a B+ tree level by level.
+
+The interface has no login. It binds to localhost by default and refuses requests whose `Host` or `Origin` is not local. In Docker:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 --user "$(id -u):$(id -g)" -v "$PWD:/data" dbengine -http 0.0.0.0:8080 /data/my.db
+```
+
 ## SQL
 
 | Area | Supported |

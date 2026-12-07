@@ -36,3 +36,5 @@ go.work.sum
 *.db
 *.db.wal
 /dbengine
+
+*.lock

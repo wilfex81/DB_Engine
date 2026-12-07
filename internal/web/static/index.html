@@ -128,6 +128,16 @@ table.plain th { cursor: default; }
 .pill.committed { color: var(--ok); border-color: var(--ok); }
 .pill.unfinished { color: var(--err); border-color: var(--err); }
 .pill.aborted { color: var(--muted); }
+
+/* import tab */
+.drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; color: var(--muted); margin-bottom: 14px; }
+.drop.over { border-color: var(--accent); background: var(--accent-bg); }
+#imp-preview { max-height: 360px; margin-bottom: 8px; }
+#imp-preview th { cursor: default; vertical-align: top; }
+#imp-preview th > * { display: block; margin-bottom: 3px; }
+#imp-preview input.cn { width: 130px; }
+progress { width: 100%; height: 10px; }
+label { display: inline-flex; gap: 6px; align-items: center; }
 </style>
 </head>
 <body>
@@ -135,6 +145,7 @@ table.plain th { cursor: default; }
   <h1>dbengine</h1>
   <nav>
     <button data-tab="query" class="on">Query</button>
+    <button data-tab="import">Import</button>
     <button data-tab="storage">Storage</button>
     <button data-tab="tree">Index tree</button>
     <button data-tab="crash">Crash test</button>
@@ -163,6 +174,33 @@ table.plain th { cursor: default; }
       </div>
       <div class="editor"><div id="back"></div><textarea id="sql" spellcheck="false" wrap="soft"></textarea></div>
       <div id="out" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <section id="tab-import" hidden>
+    <p class="lead">Load a CSV file into a new table. The file is read in your browser and sent to the database in batches, so large files work. Empty cells become NULL. Check the column names and types below, then press Import.</p>
+    <div id="drop" class="drop">Drop a CSV file here, or <label class="link">choose a file<input id="file" type="file" accept=".csv,.tsv,.txt,text/csv" hidden></label></div>
+    <div id="imp-setup" hidden>
+      <div class="toolbar">
+        <label>Table name <input id="imp-table" type="text"></label>
+        <label>Separator
+          <select id="imp-delim">
+            <option value=",">comma</option>
+            <option value=";">semicolon</option>
+            <option value="&#9;">tab</option>
+            <option value="|">pipe</option>
+          </select>
+        </label>
+        <label><input id="imp-header" type="checkbox" checked> first row has the column names</label>
+      </div>
+      <div id="imp-preview" class="grid"></div>
+      <div class="toolbar">
+        <button id="imp-go" class="primary">Import</button>
+        <button id="imp-cancel" hidden>Stop</button>
+        <span id="imp-note" class="muted"></span>
+      </div>
+      <progress id="imp-bar" value="0" max="1" hidden></progress>
+      <div id="imp-status"></div>
     </div>
   </section>
 
@@ -764,6 +802,228 @@ async function simulateCrash() {
   box.replaceChildren(...parts);
 }
 $("#crash").addEventListener("click", simulateCrash);
+
+// ---- import tab
+const imp = { text: "", cols: [], stop: false, running: false, problem: "" };
+const KEYWORDS = new Set(["select", "from", "where", "insert", "into", "values", "update", "set", "delete", "create", "table", "drop", "index",
+  "unique", "primary", "key", "not", "null", "and", "or", "join", "inner", "on", "group", "by", "order", "limit", "as", "asc", "desc",
+  "int", "integer", "float", "bool", "boolean", "text", "true", "false", "is", "count", "sum", "avg", "min", "max", "explain"]);
+
+// csvRows yields the rows of a CSV text one at a time, so that a large file
+// does not have to be held as a list of rows. Quoted fields may contain the
+// separator, quotes written twice, and line breaks.
+function* csvRows(text, delim) {
+  const n = text.length;
+  let i = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  let row = [], field = "", inQuote = false;
+  while (i < n) {
+    const c = text[i];
+    if (inQuote) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
+        inQuote = false; i++; continue;
+      }
+      field += c; i++; continue;
+    }
+    if (c === '"' && field === "") { inQuote = true; i++; continue; }
+    if (c === delim) { row.push(field); field = ""; i++; continue; }
+    if (c === "\r") { i++; continue; }
+    if (c === "\n") {
+      row.push(field); field = "";
+      if (!(row.length === 1 && row[0] === "")) yield row;
+      row = []; i++; continue;
+    }
+    field += c; i++;
+  }
+  if (field !== "" || row.length) { row.push(field); yield row; }
+}
+
+function detectDelim(text) {
+  const line = text.slice(0, 4000).split("\n")[0] || "";
+  let best = ",", bestN = 0;
+  for (const d of [",", ";", "\t", "|"]) {
+    const n = line.split(d).length - 1;
+    if (n > bestN) { best = d; bestN = n; }
+  }
+  return best;
+}
+
+function cleanName(raw, used, i) {
+  let n = String(raw).trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!n) n = "column_" + (i + 1);
+  if (/^[0-9]/.test(n)) n = "c_" + n;
+  if (KEYWORDS.has(n)) n += "_";
+  n = n.slice(0, 60);
+  let out = n, k = 2;
+  while (used.has(out)) out = n + "_" + k++;
+  used.add(out);
+  return out;
+}
+
+function inferType(values) {
+  if (!values.length) return "TEXT";
+  if (values.some(v => /^[+-]?0\d/.test(v))) return "TEXT"; // 007 and zip codes keep their zeros
+  if (values.every(v => /^[+-]?\d{1,18}$/.test(v))) return "INT";
+  if (values.every(v => /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v))) return "FLOAT";
+  if (values.every(v => /^(true|false)$/i.test(v))) return "BOOL";
+  return "TEXT";
+}
+
+function analyze() {
+  const header = $("#imp-header").checked;
+  const delim = $("#imp-delim").value;
+  imp.problem = "";
+  const sample = [];
+  let first = null, line = 0;
+  for (const row of csvRows(imp.text, delim)) {
+    line++;
+    if (line === 1) {
+      first = row;
+      if (header) continue;
+    }
+    if (row.length !== first.length) {
+      imp.problem = "File row " + line + " has " + row.length + " fields, but the first row has " + first.length + ". Check the separator.";
+      break;
+    }
+    sample.push(row);
+    if (sample.length >= 1000) break;
+  }
+  if (!first) {
+    imp.cols = [];
+    renderPreview(sample);
+    $("#imp-note").textContent = "The file has no rows.";
+    $("#imp-go").disabled = true;
+    return;
+  }
+  const used = new Set();
+  imp.cols = first.map((v, i) => {
+    const values = sample.map(r => r[i]).filter(x => x !== "");
+    return { name: cleanName(header ? v : "", used, i), type: inferType(values), pk: false };
+  });
+  const k = imp.cols.findIndex(c => c.name === "id" && c.type === "INT");
+  if (k >= 0 && sample.length && sample.every(r => r[k] !== "") && new Set(sample.map(r => r[k])).size === sample.length) imp.cols[k].pk = true;
+  $("#imp-note").textContent = imp.problem;
+  $("#imp-go").disabled = !!imp.problem;
+  renderPreview(sample);
+}
+
+function renderPreview(sample) {
+  const head = imp.cols.map(c => el("th", {},
+    el("input", { type: "text", class: "cn", value: c.name, oninput: e => { c.name = e.target.value; } }),
+    el("select", { onchange: e => { c.type = e.target.value; if (c.type !== "INT") c.pk = false; renderPreview(sample); } },
+      ["INT", "FLOAT", "BOOL", "TEXT"].map(t => el("option", { value: t, selected: t === c.type }, t))),
+    c.type === "INT"
+      ? el("label", { class: "muted" },
+          el("input", { type: "checkbox", checked: c.pk, onchange: e => { imp.cols.forEach(o => { o.pk = false; }); c.pk = e.target.checked; renderPreview(sample); } }),
+          "key")
+      : null));
+  const rows = sample.slice(0, 8).map(r => el("tr", {}, r.map(v => el("td", {}, v === "" ? el("span", { class: "null" }, "NULL") : v))));
+  $("#imp-preview").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, head)), el("tbody", {}, rows)));
+}
+
+async function loadFile(file) {
+  if (!file) return;
+  if (file.size > 300e6) {
+    alert("This file is larger than 300 MB. Split it, or load it from the terminal with a SQL script.");
+    return;
+  }
+  imp.text = await file.text();
+  $("#imp-table").value = cleanName(file.name.replace(/\.[^.]*$/, ""), new Set(), 0);
+  $("#imp-delim").value = detectDelim(imp.text);
+  $("#imp-status").replaceChildren();
+  $("#imp-setup").hidden = false;
+  analyze();
+}
+
+async function startImport() {
+  if (imp.running) return;
+  if (state.inTx) { $("#imp-note").textContent = "A transaction is open on the Query tab. Commit or roll it back first."; return; }
+  const table = $("#imp-table").value.trim();
+  const header = $("#imp-header").checked, delim = $("#imp-delim").value;
+  const cols = imp.cols.map(c => ({ name: c.name.trim(), type: c.type, primaryKey: c.pk }));
+  const plain = cols.map(c => ({ name: c.name, type: c.type }));
+  const status = $("#imp-status"), bar = $("#imp-bar");
+
+  imp.running = true; imp.stop = false;
+  $("#imp-go").disabled = true; $("#imp-cancel").hidden = false;
+  bar.hidden = false; bar.value = 0;
+  status.replaceChildren(); $("#imp-note").textContent = "";
+  const t0 = performance.now();
+  let sent = 0, created = false;
+
+  const dropPartial = async () => {
+    const r = await api("/api/import/drop", { table });
+    status.replaceChildren(el("div", { class: "muted" }, r.error ? r.error.message : "Dropped " + table + "."));
+    refreshSchema();
+  };
+  const fail = message => {
+    status.replaceChildren(el("div", { class: "error" }, message,
+      created ? el("div", {}, sent.toLocaleString() + " rows were already imported. ", el("button", { onclick: dropPartial }, "Drop the table " + table)) : null));
+  };
+
+  try {
+    const made = await api("/api/import/create", { table, columns: cols });
+    if (made.error) { fail(made.error.message); return; }
+    created = true;
+    refreshSchema();
+
+    let consumed = 0, lineNo = 0, startLine = 0, batch = [], chars = 0;
+    const flush = async () => {
+      if (!batch.length) return true;
+      const res = await api("/api/import/rows", { table, columns: plain, rows: batch });
+      if (res.error) {
+        const e = res.error;
+        fail(e.message + (e.row ? " (file row " + (startLine + e.row - 1) + (e.column ? ", column " + e.column : "") + ")" : ""));
+        return false;
+      }
+      sent += batch.length; batch = []; chars = 0;
+      bar.value = Math.min(1, consumed / imp.text.length);
+      $("#imp-note").textContent = sent.toLocaleString() + " rows";
+      return true;
+    };
+
+    for (const row of csvRows(imp.text, delim)) {
+      lineNo++;
+      if (lineNo === 1 && header) continue;
+      if (row.length !== cols.length) { fail("File row " + lineNo + " has " + row.length + " fields, expected " + cols.length + "."); return; }
+      if (!batch.length) startLine = lineNo;
+      batch.push(row.map(v => v === "" ? null : v));
+      const w = row.reduce((a, v) => a + v.length + 1, 0);
+      chars += w + 8; consumed += w;
+      if (batch.length >= 1000 || chars > 300000) {
+        if (!(await flush())) return;
+        if (imp.stop) {
+          status.replaceChildren(el("div", {}, "Stopped. " + sent.toLocaleString() + " rows are in " + table + "."));
+          refreshSchema();
+          return;
+        }
+      }
+    }
+    if (!(await flush())) return;
+
+    const secs = (performance.now() - t0) / 1000;
+    status.replaceChildren(el("div", {}, "Imported " + sent.toLocaleString() + " rows into " + table + " in " + secs.toFixed(1) + " s. ",
+      el("button", { class: "link", onclick: () => { show("query"); setEditor("SELECT * FROM " + table + " LIMIT 100;"); runAll(); } }, "Open the table")));
+    refreshSchema();
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    imp.running = false;
+    $("#imp-go").disabled = !!imp.problem;
+    $("#imp-cancel").hidden = true;
+    bar.hidden = true;
+  }
+}
+
+$("#file").addEventListener("change", e => loadFile(e.target.files[0]));
+const dropZone = $("#drop");
+dropZone.addEventListener("dragover", e => { e.preventDefault(); dropZone.classList.add("over"); });
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("over"));
+dropZone.addEventListener("drop", e => { e.preventDefault(); dropZone.classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
+$("#imp-delim").addEventListener("change", analyze);
+$("#imp-header").addEventListener("change", analyze);
+$("#imp-go").addEventListener("click", startImport);
+$("#imp-cancel").addEventListener("click", () => { imp.stop = true; });
 
 // ---- start
 $("#sql").value = store.get("dbengine.editor", "") || EXAMPLE;

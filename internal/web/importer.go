@@ -71,7 +71,7 @@ func checkColumns(table string, cols []importColumn) error {
 			}
 		}
 	}
-	if keys < 1 {
+	if keys > 1 {
 		return errors.New("only one column can be the key")
 	}
 	return nil
@@ -128,19 +128,19 @@ func literal(typ string, cell *string) (string, error) {
 	}
 }
 
-// importExec runs one statement from an import. An open transaction on the
+// importExec runs one statement for an import. An open transaction on the
 // Query tab would swallow the batches, so it is refused.
 func (s *Server) importExec(w http.ResponseWriter, sqlText string, rows int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sess.InTransaction() {
 		writeJSON(w, http.StatusOK, importResponse{Error: &importError{
-			Message: "A transaction is open on the Query tab. Commit or roll it back before importing.",
-		}})
+			Message: "A transaction is open on the Query tab. Commit or roll it back before importing."}})
 		return
 	}
 	if _, err := s.sess.Exec(sqlText); err != nil {
 		writeJSON(w, http.StatusOK, importResponse{Error: &importError{Message: toError(err).Message}})
+		return
 	}
 	writeJSON(w, http.StatusOK, importResponse{OK: true, Rows: rows})
 }

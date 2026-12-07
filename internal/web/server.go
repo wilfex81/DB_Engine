@@ -68,6 +68,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
 	mux.HandleFunc("POST /api/checkpoint", s.handleCheckpoint)
 	mux.HandleFunc("POST /api/crash", s.handleCrash)
+
+	mux.HandleFunc("POST /api/import/create", s.handleImportCreate)
+	mux.HandleFunc("POST /api/import/rows", s.handleImportRows)
+	mux.HandleFunc("POST /api/import/drop", s.handleImportDrop)
+
 	return s.guard(mux)
 }
 

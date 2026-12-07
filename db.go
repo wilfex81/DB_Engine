@@ -19,6 +19,7 @@ package dbengine
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -58,6 +59,8 @@ var (
 	// ErrFailed: a write to the log or the file failed in a way that cannot be
 	// taken back. Close the database and open it again: recovery puts it right.
 	ErrFailed = errors.New("dbengine: the database has failed and must be closed and opened again")
+	// ErrLocked : another process, or another open handle, using the database
+	ErrLocked = errors.New("the database is in use by another process or another open handle")
 )
 
 type config struct {
@@ -91,6 +94,7 @@ func walPath(path string) string { return path + ".wal" }
 type DB struct {
 	mu   sync.RWMutex
 	path string
+	lock *os.File // holds the lock on path + ".lock" while the database is open
 	dm   *storage.DiskManager
 	log  *wal.Log
 	pool *buffer.Pool
@@ -116,10 +120,16 @@ func Open(path string, opts ...Option) (*DB, error) {
 		return nil, fmt.Errorf("dbengine: a pool of %d pages is too small, the least is 8", cfg.poolFrames)
 	}
 
+	lock, err := lockFile(path + ".lock")
+	if err != nil {
+		return nil, fmt.Errorf("dbengine: cannot open %s: %w", path, err)
+	}
+
 	// A partial page at the end of the file can only be an extension that a
 	// crash cut short, so it is cut off.
 	dm, err := storage.OpenDiskManager(path, storage.TruncatePartialPage())
 	if err != nil {
+		unlockFile(lock)
 		return nil, err
 	}
 	var logOpts []wal.Option
@@ -129,9 +139,10 @@ func Open(path string, opts ...Option) (*DB, error) {
 	lg, err := wal.Open(walPath(path), logOpts...)
 	if err != nil {
 		_ = dm.Close()
+		unlockFile(lock)
 		return nil, err
 	}
-	closeFiles := func() { _ = lg.Close(); _ = dm.Close() }
+	closeFiles := func() { _ = lg.Close(); _ = dm.Close(); unlockFile(lock) }
 
 	stats, err := wal.Recover(dm, lg)
 	if err != nil {
@@ -141,7 +152,7 @@ func Open(path string, opts ...Option) (*DB, error) {
 
 	pool := buffer.NewPool(dm, cfg.poolFrames)
 	mgr := txn.NewManager(pool, lg, txn.WithCheckpointSize(cfg.checkpointBytes))
-	db := &DB{path: path, dm: dm, log: lg, pool: pool, mgr: mgr, recovered: stats}
+	db := &DB{path: path, lock: lock, dm: dm, log: lg, pool: pool, mgr: mgr, recovered: stats}
 	if err := db.loadCatalog(); err != nil {
 		mgr.Close()
 		closeFiles()
@@ -237,6 +248,7 @@ func (db *DB) Close() error {
 	}
 	db.mgr.Close()
 	errs = append(errs, db.log.Close(), db.dm.Close())
+	unlockFile(db.lock)
 	if db.ckptErr != nil {
 		errs = append(errs, db.ckptErr)
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/wilfex81/DB_Engine/internal/sql"
 )
 
-// Config says how to server.
+// Config says how to serve.
 type Config struct {
 	Addr     string        // address to listen on, such as 127.0.0.1:5432
 	User     string        // the one user that may log in. Needed when there is a password
@@ -50,7 +50,7 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Listen binds the address and prepares the server
+// Listen binds the address and prepares the server.
 func Listen(db *dbengine.DB, cfg Config) (*Server, error) {
 	host, _, err := net.SplitHostPort(cfg.Addr)
 	if err != nil {
@@ -88,7 +88,7 @@ func Listen(db *dbengine.DB, cfg Config) (*Server, error) {
 func (s *Server) Addr() string { return s.ln.Addr().String() }
 
 // Serve listens and serves until ctx ends. Then it closes every connection,
-// which rolls back their open transactions,a nd returns.
+// which rolls back their open transactions, and returns.
 func Serve(ctx context.Context, db *dbengine.DB, cfg Config) error {
 	s, err := Listen(db, cfg)
 	if err != nil {
@@ -175,7 +175,6 @@ type conn struct {
 	sess *dbengine.Session
 	m    msgBuf
 	skip bool // after an unsupported message: ignore everything until Sync
-
 }
 
 func (s *Server) handle(nc net.Conn) {
@@ -205,9 +204,10 @@ func (s *Server) handle(nc net.Conn) {
 }
 
 // ---- writing
+
 func (c *conn) send(m *msgBuf) {
-	binary.BigEndian.AppendUint32(m.b[1:5], uint32(len(m.b)-1))
-	_, _ = c.w.Write(m.b) // a failure sticks in the writer, and a flush reports it
+	binary.BigEndian.PutUint32(m.b[1:5], uint32(len(m.b)-1))
+	_, _ = c.w.Write(m.b) // a failure sticks in the writer, and flush reports it
 }
 
 func (c *conn) flush() error {
@@ -262,7 +262,7 @@ func (c *conn) complete(tag string) {
 	c.send(&c.m)
 }
 
-// --- startup and login
+// ---- startup and login
 
 func parseParams(b []byte) map[string]string {
 	out := map[string]string{}
@@ -294,7 +294,7 @@ func (c *conn) startup() (string, bool) {
 		code := binary.BigEndian.Uint32(body[:4])
 		switch code {
 		case sslRequest, gssRequest:
-			_, _ = c.w.Write([]byte{'N'}) // not supported: the client gors on without it
+			_, _ = c.w.Write([]byte{'N'}) // not supported: the client goes on without it
 			if c.flush() != nil {
 				return "", false
 			}
@@ -395,7 +395,7 @@ func (c *conn) authenticate(user string) bool {
 }
 
 var settings = map[string]string{
-	"server_version":              "16.0",
+	"server_version":              "13.0",
 	"server_encoding":             "UTF8",
 	"client_encoding":             "UTF8",
 	"standard_conforming_strings": "on",
@@ -417,7 +417,7 @@ func (c *conn) greet(user string) {
 	for _, name := range reported {
 		c.m.start('S')
 		c.m.str(name)
-		if name == "is_superpower" {
+		if name == "is_superuser" {
 			c.m.str("off")
 		} else {
 			c.m.str(settings[strings.ToLower(name)])
@@ -433,7 +433,7 @@ func (c *conn) greet(user string) {
 	_, _ = rand.Read(key[:])
 	c.m.start('K')
 	c.m.i32(int32(binary.BigEndian.Uint32(key[:4]) & 0x7fffffff))
-	c.m.i32(int32(binary.BigEndian.Uint32(key[:4])))
+	c.m.i32(int32(binary.BigEndian.Uint32(key[4:])))
 	c.send(&c.m)
 	c.ready()
 	_ = c.flush()
@@ -452,7 +452,7 @@ func (c *conn) loop() {
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() && c.sess.InTransaction() {
-				c.fatal("25p03", "terminating connection due to idle-in-transaction timeout")
+				c.fatal("25P03", "terminating connection due to idle-in-transaction timeout")
 			}
 			return
 		}
@@ -473,7 +473,7 @@ func (c *conn) loop() {
 				return
 			}
 		case 'P', 'B', 'D', 'E', 'C', 'H', 'F':
-			c.errorMsg("ERROR", "0A000", "the extend query protocol is not supported yet: use the simple query protocol", 0)
+			c.errorMsg("ERROR", "0A000", "the extended query protocol is not supported yet: use the simple query protocol", 0)
 			c.skip = true
 			if c.flush() != nil {
 				return
@@ -489,8 +489,8 @@ func (c *conn) loop() {
 
 type piece struct {
 	sql    string
-	offset int    // where it starts in the query, counted in characers
-	word   string // its first word in capital letters
+	offset int    // where it starts in the query, counted in characters
+	word   string // its first word, in capitals
 }
 
 func firstWord(s string) string {
@@ -570,18 +570,21 @@ func runeIndex(text string, line, col int) int {
 		if l == line && cl == col {
 			return idx
 		}
-		idx++
 		if r == '\n' {
+			if l == line {
+				return idx // the column is past the end of the line: stop at its end
+			}
 			l++
 			cl = 1
 		} else {
 			cl++
 		}
+		idx++
 	}
 	return idx
 }
 
-// query runs one simplequery message. It returns false when the connection
+// query runs one simple query message. It returns false when the connection
 // is lost.
 func (c *conn) query(q string) bool {
 	pieces := splitStatements(q)
@@ -639,6 +642,7 @@ func (c *conn) runPiece(p piece) bool {
 	}
 	return c.exec(p, p.sql, true)
 }
+
 func (c *conn) exec(p piece, text string, positions bool) bool {
 	res, err := c.sess.Exec(text)
 	if err != nil {
@@ -676,7 +680,7 @@ func (c *conn) rowDescription(names []string, oids []int32, sizes []int16) {
 		c.m.i32(oids[i])
 		c.m.i16(int(sizes[i]))
 		c.m.i32(-1) // type modifier
-		c.m.i16(0)  // type format
+		c.m.i16(0)  // text format
 	}
 	c.send(&c.m)
 }
@@ -694,10 +698,10 @@ func typeInfo(t dbengine.Type) (int32, int16) {
 }
 
 // pgFloat prints a float the way PostgreSQL does: the shortest text that reads
-// back excatly, in exponent from only for very large and very small numbers.
+// back exactly, in exponent form only for very large and very small numbers.
 func pgFloat(f float64) string {
 	a := math.Abs(f)
-	if a != 0 && (a < 1e-5 || a >= 1e15) {
+	if a != 0 && (a < 1e-4 || a >= 1e15) {
 		return strconv.FormatFloat(f, 'g', -1, 64)
 	}
 	return strconv.FormatFloat(f, 'f', -1, 64)
@@ -718,11 +722,11 @@ func cellText(v dbengine.Value) string {
 	return v.Text()
 }
 
-// fixTag gives INSERT the form the clients expect: INSERT, an object number
+// fixTag gives INSERT the form that clients expect: INSERT, an object number
 // that is always 0, and the row count.
 func fixTag(tag string) string {
 	if n, ok := strings.CutPrefix(tag, "INSERT "); ok && !strings.Contains(n, " ") {
-		return "INSERT 0" + n
+		return "INSERT 0 " + n
 	}
 	return tag
 }

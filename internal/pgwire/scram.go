@@ -15,7 +15,7 @@ const scramIterations = 4096
 
 var errBadPassword = errors.New("the password is wrong")
 
-// scramCreds is what the server keeps instead of the password
+// scramCreds is what the server keeps instead of the password.
 type scramCreds struct {
 	salt      []byte
 	iter      int
@@ -64,7 +64,7 @@ func randomNonce() string {
 }
 
 // scramServer is the server side of one SCRAM-SHA-256 exchange (RFC 5802 and
-// RFC 7677). Channel binding is not offered, since there is not TLS yet.
+// RFC 7677). Channel binding is not offered, since there is no TLS yet.
 type scramServer struct {
 	creds           scramCreds
 	snonce          string
@@ -94,7 +94,7 @@ func (s *scramServer) first(msg string) (string, error) {
 	if cnonce == "" {
 		return "", errors.New("the first message has no nonce")
 	}
-	s.nonce = cnonce + s.nonce
+	s.nonce = cnonce + s.snonce
 	s.serverFirst = "r=" + s.nonce + ",s=" + base64.StdEncoding.EncodeToString(s.creds.salt) + ",i=" + strconv.Itoa(s.creds.iter)
 	return s.serverFirst, nil
 }

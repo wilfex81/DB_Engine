@@ -79,7 +79,7 @@ func TestRuneIndex(t *testing.T) {
 	assert.Equal(t, 0, runeIndex("abc", 1, 1))
 	assert.Equal(t, 2, runeIndex("abc", 1, 3))
 	assert.Equal(t, 4, runeIndex("ab\ncd", 2, 2))
-	assert.Equal(t, 3, runeIndex("éé\nx", 1, 4), "past the end of a line")
+	assert.Equal(t, 2, runeIndex("éé\nx", 1, 4), "past the end of a line stops at its end")
 }
 
 func TestPgFloat(t *testing.T) {
@@ -452,7 +452,7 @@ func TestSetShowAndFriendsAreAccepted(t *testing.T) {
 	}
 	ms := c.query("SHOW server_version")
 	require.Equal(t, "TDCZ", types(ms))
-	assert.Equal(t, []any{"16.0"}, dataRow(ms[1].body))
+	assert.Equal(t, []any{"13.0"}, dataRow(ms[1].body))
 	ms = c.query("SHOW nonsense")
 	assert.Equal(t, "42704", errFields(ms[0].body)['C'])
 }

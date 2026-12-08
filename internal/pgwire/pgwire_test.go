@@ -3,9 +3,11 @@ package pgwire
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -314,6 +316,14 @@ func startTestServer(t *testing.T, cfg Config) string {
 	return s.Addr()
 }
 
+func testPassword(t *testing.T) string {
+	t.Helper()
+	password := make([]byte, 32)
+	_, err := rand.Read(password)
+	require.NoError(t, err)
+	return hex.EncodeToString(password)
+}
+
 // ---- the protocol
 
 func TestTrustLoginSendsTheUsualGreeting(t *testing.T) {
@@ -474,18 +484,20 @@ func TestExtendedProtocolIsRefusedButTheConnectionSurvives(t *testing.T) {
 }
 
 func TestPasswordLogin(t *testing.T) {
-	addr := startTestServer(t, Config{User: "wilfex", Password: "s3cret"})
+	password := testPassword(t)
+	addr := startTestServer(t, Config{User: "wilfex", Password: password})
 
 	c := dial(t, addr)
-	greeting := c.login("wilfex", "s3cret")
+	greeting := c.login("wilfex", password)
 	assert.Equal(t, byte('Z'), greeting[len(greeting)-1].typ)
 	assert.Equal(t, "TDCZ", types(c.query("SELECT 1")))
 }
 
 func TestWrongPasswordAndWrongUserAreRefused(t *testing.T) {
-	addr := startTestServer(t, Config{User: "wilfex", Password: "s3cret"})
+	password := testPassword(t)
+	addr := startTestServer(t, Config{User: "wilfex", Password: password})
 
-	for _, tc := range []struct{ user, password string }{{"wilfex", "wrong"}, {"someone", "s3cret"}} {
+	for _, tc := range []struct{ user, password string }{{"wilfex", "wrong"}, {"someone", password}} {
 		c := dial(t, addr)
 		c.startup(tc.user)
 		m := c.recv()

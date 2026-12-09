@@ -45,6 +45,14 @@ type BoolLiteral struct {
 
 type NullLiteral struct{ node }
 
+// Param is a parameter of a prepared statement, written $1, $2 and so on.
+type Param struct {
+	node
+	Index int // counted from 1
+}
+
+func (e *Param) String() string { return "$" + strconv.Itoa(e.Index) }
+
 // ColumnRef is a column, with the table in front of it if one was written.
 type ColumnRef struct {
 	node

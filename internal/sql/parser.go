@@ -303,6 +303,13 @@ func (p *parser) parsePrimary() (Expr, error) {
 	case KwNull:
 		p.advance()
 		return &NullLiteral{node{t.Pos}}, nil
+	case ParamRef:
+		p.advance()
+		n, err := strconv.Atoi(t.Text[1:])
+		if err != nil || n < 1 || n > 65535 {
+			return nil, syntaxErrorf(t.Pos, "%s is not a valid parameter number", t.Text)
+		}
+		return &Param{node: node{t.Pos}, Index: n}, nil
 	case LParen:
 		p.advance()
 		e, err := p.parseExpr()

@@ -7,7 +7,7 @@ import (
 
 // Params are the parameters of one prepared statement while it is bound.
 //
-// To describe a statement, the types of the parameters start out uknown, or
+// To describe a statement, the types of the parameters start out unknown, or
 // are set from what the client declared. The binder fills in the rest from the
 // way each parameter is used. To run a statement, every parameter has a type
 // and Values holds its value, and the binder puts the value in place of the
@@ -15,7 +15,7 @@ import (
 type Params struct {
 	types  []types.Type
 	known  []bool
-	Values types.Value // set to run the statement, nil to describe it.
+	Values []types.Value // set to run the statement, nil to describe it
 }
 
 func NewParams(n int) *Params {
@@ -24,7 +24,7 @@ func NewParams(n int) *Params {
 
 func (p *Params) Len() int { return len(p.types) }
 
-// SetType declares the type of the parameter i, counted from 0.
+// SetType declares the type of parameter i, counted from 0.
 func (p *Params) SetType(i int, t types.Type) {
 	if i >= 0 && i < len(p.types) {
 		p.types[i], p.known[i] = t, true
@@ -38,7 +38,7 @@ func (p *Params) Types() []types.Type {
 		if p.known[i] {
 			out[i] = p.types[i]
 		} else {
-			out[i] = p.types[i]
+			out[i] = types.Text
 		}
 	}
 	return out
@@ -73,6 +73,8 @@ func (b *binder) param(e *sql.Param) (Expr, error) {
 	i := e.Index - 1
 	switch {
 	case !p.known[i]:
+		return &Const{untyped: true, param: &paramRef{p, i}}, nil
+	case p.Values != nil:
 		return &Const{Value: p.Values[i]}, nil
 	}
 	return &Const{Value: types.Null(p.types[i])}, nil

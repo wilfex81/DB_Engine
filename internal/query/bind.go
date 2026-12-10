@@ -10,14 +10,17 @@ import (
 const maxNameLen = 64 // what the catalog accepts
 
 type binder struct {
-	cat   Catalog
-	noAgg string // when set, the claue that does not allow aggregate functions
-	inAgg bool   // true while binding the argument of an aggregate function
+	cat    Catalog
+	noAgg  string // when set, the claue that does not allow aggregate functions
+	inAgg  bool   // true while binding the argument of an aggregate function
+	params *Params
 }
 
-// Bind checks a parsed statement against the catalog and resolves it.
-func Bind(cat Catalog, s sql.Stmt) (Stmt, error) {
-	b := &binder{cat: cat}
+func Bind(cat Catalog, s sql.Stmt) (Stmt, error) { return BindParams(cat, s, nil) }
+
+// BindParams binds a statement that may use parameters.
+func BindParams(cat Catalog, s sql.Stmt, params *Params) (Stmt, error) {
+	b := &binder{cat: cat, params: params}
 	switch s := s.(type) {
 	case *sql.CreateTable:
 		return b.createTable(s)
@@ -608,6 +611,8 @@ func (b *binder) expr(e sql.Expr, sc *scope) (Expr, error) {
 			x = typedNull(types.Text)
 		}
 		return &IsNull{X: x, Negated: e.Negated}, nil
+	case *sql.Param:
+		return b.param(e)
 	case *sql.FuncCall:
 		return b.call(e, sc)
 	}

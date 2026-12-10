@@ -5,6 +5,8 @@ import (
 	"github.com/wilfex81/DB_Engine/internal/types"
 )
 
+const MaxParams = 65535
+
 // Params are the parameters of one prepared statement while it is bound.
 //
 // To describe a statement, the types of the parameters start out unknown, or

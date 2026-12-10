@@ -269,7 +269,7 @@ func (db *DB) Exec(src string) (*Result, error) {
 	if isTxnControl(s) {
 		return nil, ErrNeedSession
 	}
-	return db.runAuto(s)
+	return db.runAuto(s, nil)
 }
 
 // ExecScript runs statements separated by semicolons, in a session of its
@@ -305,9 +305,9 @@ func isTxnControl(s sql.Stmt) bool {
 }
 
 // runAuto runs one statement outside any session transaction.
-func (db *DB) runAuto(st sql.Stmt) (*Result, error) {
+func (db *DB) runAuto(st sql.Stmt, params *query.Params) (*Result, error) {
 	if _, ok := st.(*sql.Select); ok {
-		return db.runSelect(st)
+		return db.runSelect(st, params)
 	}
 
 	db.mu.Lock()
@@ -315,7 +315,7 @@ func (db *DB) runAuto(st sql.Stmt) (*Result, error) {
 	if err := db.usable(); err != nil {
 		return nil, err
 	}
-	bound, err := query.Bind(query.NewCatalog(db.cat), st)
+	bound, err := query.BindParams(query.NewCatalog(db.cat), st, params)
 	if err != nil {
 		return nil, err
 	}
@@ -351,13 +351,13 @@ func (db *DB) runAuto(st sql.Stmt) (*Result, error) {
 	return res, nil
 }
 
-func (db *DB) runSelect(st sql.Stmt) (*Result, error) {
+func (db *DB) runSelect(st sql.Stmt, params *query.Params) (*Result, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if err := db.usable(); err != nil {
 		return nil, err
 	}
-	bound, err := query.Bind(query.NewCatalog(db.cat), st)
+	bound, err := query.BindParams(query.NewCatalog(db.cat), st, params)
 	if err != nil {
 		return nil, err
 	}

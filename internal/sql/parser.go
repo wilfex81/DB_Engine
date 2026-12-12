@@ -332,6 +332,12 @@ func (p *parser) parsePrimary() (Expr, error) {
 				return nil, syntaxErrorf(c.Pos, `expected a column name after ".", found %s`, describe(c))
 			}
 			p.advance()
+			if p.peek().Kind == LParen {
+				if !strings.EqualFold(t.Text, "pg_catalog") {
+					return nil, syntaxErrorf(t.Pos, "functions in the schema %q are not supported", t.Text)
+				}
+				return p.parseCall(c)
+			}
 			return &ColumnRef{node: node{t.Pos}, Table: t.Text, Name: c.Text}, nil
 		}
 		return &ColumnRef{node: node{t.Pos}, Name: t.Text}, nil

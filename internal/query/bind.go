@@ -600,7 +600,13 @@ func (b *binder) expr(e sql.Expr, sc *scope) (Expr, error) {
 	case *sql.NullLiteral:
 		return &Const{untyped: true}, nil
 	case *sql.ColumnRef:
-		return sc.resolve(e)
+		x, err := sc.resolve(e)
+		if err != nil && e.Table == "" {
+			if v, ok := b.valueFunc(e.Name); ok {
+				return v, nil
+			}
+		}
+		return x, err
 	case *sql.UnaryExpr:
 		return b.unary(e, sc)
 	case *sql.BinaryExpr:

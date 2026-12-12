@@ -21,6 +21,7 @@ type Expr interface {
 type Const struct {
 	Value   types.Value
 	untyped bool
+	param   *paramRef // set when  an untyped constant stands for a parameter
 }
 
 // ColRef reads column Pos of the input row.

@@ -16,6 +16,7 @@ const (
 	IntLit
 	FloatLit
 	StringLit
+	ParamRef
 
 	LParen
 	RParen
@@ -73,7 +74,7 @@ const (
 )
 
 var kindNames = [kindCount]string{
-	EOF: "end of input", Ident: "identifier", IntLit: "integer", FloatLit: "number", StringLit: "string",
+	EOF: "end of input", Ident: "identifier", IntLit: "integer", FloatLit: "number", StringLit: "string", ParamRef: "parameter",
 
 	LParen: "(", RParen: ")", Comma: ",", Semicolon: ";", Dot: ".", Star: "*", Plus: "+", Minus: "-",
 	Slash: "/", Percent: "%", Eq: "=", NotEq: "<>", Lt: "<", LtEq: "<=", Gt: ">", GtEq: ">=",

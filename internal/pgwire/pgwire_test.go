@@ -227,7 +227,7 @@ func dataRow(body []byte) []any {
 	return out
 }
 
-func types(ms []msg) string {
+func internaltypes(ms []msg) string {
 	var b strings.Builder
 	for _, m := range ms {
 		b.WriteByte(m.typ)
@@ -331,8 +331,8 @@ func TestTrustLoginSendsTheUsualGreeting(t *testing.T) {
 	greeting := c.login("anyone", "")
 	assert.Equal(t, byte('Z'), greeting[len(greeting)-1].typ)
 	assert.Equal(t, []byte{'I'}, greeting[len(greeting)-1].body)
-	assert.Contains(t, types(greeting), "S")
-	assert.Contains(t, types(greeting), "K")
+	assert.Contains(t, internaltypes(greeting), "S")
+	assert.Contains(t, internaltypes(greeting), "K")
 	var have []string
 	for _, m := range greeting {
 		if m.typ == 'S' {
@@ -375,14 +375,14 @@ func TestSimpleQueries(t *testing.T) {
 	c.login("u", "")
 
 	ms := c.query("CREATE TABLE t (id INT PRIMARY KEY, name TEXT, score FLOAT, ok BOOL)")
-	assert.Equal(t, "CZ", types(ms))
+	assert.Equal(t, "CZ", internaltypes(ms))
 	assert.Equal(t, "CREATE TABLE", cstring(ms[0].body))
 
 	ms = c.query("INSERT INTO t VALUES (1, 'Ann', 2.5, TRUE), (2, NULL, 3.0, FALSE)")
 	assert.Equal(t, "INSERT 0 2", cstring(ms[0].body))
 
 	ms = c.query("SELECT id, name, score, ok FROM t ORDER BY id")
-	require.Equal(t, "TDDCZ", types(ms))
+	require.Equal(t, "TDDCZ", internaltypes(ms))
 	names, oids := rowDesc(ms[0].body)
 	assert.Equal(t, []string{"id", "name", "score", "ok"}, names)
 	assert.Equal(t, []int32{oidInt8, oidText, oidFloat8, oidBool}, oids)
@@ -391,14 +391,14 @@ func TestSimpleQueries(t *testing.T) {
 	assert.Equal(t, "SELECT 2", cstring(ms[3].body))
 
 	ms = c.query("UPDATE t SET name = 'Bob' WHERE id = 2; DELETE FROM t WHERE id = 1")
-	assert.Equal(t, "CCZ", types(ms))
+	assert.Equal(t, "CCZ", internaltypes(ms))
 	assert.Equal(t, "UPDATE 1", cstring(ms[0].body))
 	assert.Equal(t, "DELETE 1", cstring(ms[1].body))
 
 	ms = c.query("   ")
-	assert.Equal(t, "IZ", types(ms), "an empty query")
+	assert.Equal(t, "IZ", internaltypes(ms), "an empty query")
 	ms = c.query("-- only a comment")
-	assert.Equal(t, "IZ", types(ms))
+	assert.Equal(t, "IZ", internaltypes(ms))
 }
 
 func TestErrorsCarryASQLStateAndAPosition(t *testing.T) {
@@ -407,14 +407,14 @@ func TestErrorsCarryASQLStateAndAPosition(t *testing.T) {
 	c.query("CREATE TABLE t (id INT PRIMARY KEY)")
 
 	ms := c.query("SELEC 1")
-	require.Equal(t, "EZ", types(ms))
+	require.Equal(t, "EZ", internaltypes(ms))
 	f := errFields(ms[0].body)
 	assert.Equal(t, "42601", f['C'])
 	assert.Equal(t, "ERROR", f['S'])
 	assert.Equal(t, "1", f['P'])
 
 	ms = c.query("SELECT 1;\nSELECT nope")
-	require.Equal(t, "TDCEZ", types(ms), "the first statement ran, the second failed")
+	require.Equal(t, "TDCEZ", internaltypes(ms), "the first statement ran, the second failed")
 	f = errFields(ms[3].body)
 	assert.Equal(t, "18", f['P'], "counted in characters from the start of the whole query")
 
@@ -426,10 +426,10 @@ func TestErrorsCarryASQLStateAndAPosition(t *testing.T) {
 	assert.Equal(t, "22012", errFields(ms[0].body)['C'])
 
 	ms = c.query("SELECT 1; SELEC 2")
-	assert.Equal(t, "EZ", types(ms), "a syntax error anywhere runs nothing")
+	assert.Equal(t, "EZ", internaltypes(ms), "a syntax error anywhere runs nothing")
 
 	ms = c.query("SELECT 1")
-	assert.Equal(t, "TDCZ", types(ms), "and the connection is fine afterwards")
+	assert.Equal(t, "TDCZ", internaltypes(ms), "and the connection is fine afterwards")
 }
 
 func TestTransactionStatusInReadyForQuery(t *testing.T) {
@@ -457,30 +457,14 @@ func TestSetShowAndFriendsAreAccepted(t *testing.T) {
 		"SET extra_float_digits = 3": "SET", "SET application_name = 'x'": "SET", "RESET ALL": "RESET", "DISCARD ALL": "DISCARD ALL",
 	} {
 		ms := c.query(sql)
-		assert.Equal(t, "CZ", types(ms), sql)
+		assert.Equal(t, "CZ", internaltypes(ms), sql)
 		assert.Equal(t, tag, cstring(ms[0].body), sql)
 	}
 	ms := c.query("SHOW server_version")
-	require.Equal(t, "TDCZ", types(ms))
+	require.Equal(t, "TDCZ", internaltypes(ms))
 	assert.Equal(t, []any{"13.0"}, dataRow(ms[1].body))
 	ms = c.query("SHOW nonsense")
 	assert.Equal(t, "42704", errFields(ms[0].body)['C'])
-}
-
-func TestExtendedProtocolIsRefusedButTheConnectionSurvives(t *testing.T) {
-	c := dial(t, startTestServer(t, Config{}))
-	c.login("u", "")
-
-	c.send('P', []byte("\x00SELECT 1\x00\x00\x00"))
-	c.send('B', []byte("\x00\x00\x00\x00\x00\x00\x00\x00\x00"))
-	c.send('E', []byte("\x00\x00\x00\x00\x00"))
-	c.send('S', nil)
-	ms := c.until('Z')
-	assert.Equal(t, "EZ", types(ms), "one error, then nothing until Sync")
-	assert.Equal(t, "0A000", errFields(ms[0].body)['C'])
-
-	ms = c.query("SELECT 1")
-	assert.Equal(t, "TDCZ", types(ms))
 }
 
 func TestPasswordLogin(t *testing.T) {
@@ -490,7 +474,7 @@ func TestPasswordLogin(t *testing.T) {
 	c := dial(t, addr)
 	greeting := c.login("wilfex", password)
 	assert.Equal(t, byte('Z'), greeting[len(greeting)-1].typ)
-	assert.Equal(t, "TDCZ", types(c.query("SELECT 1")))
+	assert.Equal(t, "TDCZ", internaltypes(c.query("SELECT 1")))
 }
 
 func TestWrongPasswordAndWrongUserAreRefused(t *testing.T) {
@@ -560,7 +544,7 @@ func TestAnIdleTransactionIsRolledBackAndReleasesTheDatabase(t *testing.T) {
 	b := dial(t, addr)
 	b.login("u", "")
 	ms := b.query("SELECT COUNT(*) FROM t")
-	require.Equal(t, "TDCZ", types(ms), "the database is free again")
+	require.Equal(t, "TDCZ", internaltypes(ms), "the database is free again")
 	assert.Equal(t, []any{"0"}, dataRow(ms[1].body), "and the transaction was rolled back")
 }
 

@@ -10,14 +10,17 @@ import (
 const maxNameLen = 64 // what the catalog accepts
 
 type binder struct {
-	cat   Catalog
-	noAgg string // when set, the claue that does not allow aggregate functions
-	inAgg bool   // true while binding the argument of an aggregate function
+	cat    Catalog
+	noAgg  string // when set, the claue that does not allow aggregate functions
+	inAgg  bool   // true while binding the argument of an aggregate function
+	params *Params
 }
 
-// Bind checks a parsed statement against the catalog and resolves it.
-func Bind(cat Catalog, s sql.Stmt) (Stmt, error) {
-	b := &binder{cat: cat}
+func Bind(cat Catalog, s sql.Stmt) (Stmt, error) { return BindParams(cat, s, nil) }
+
+// BindParams binds a statement that may use parameters.
+func BindParams(cat Catalog, s sql.Stmt, params *Params) (Stmt, error) {
+	b := &binder{cat: cat, params: params}
 	switch s := s.(type) {
 	case *sql.CreateTable:
 		return b.createTable(s)
@@ -218,10 +221,13 @@ func (b *binder) insert(s *sql.Insert) (Stmt, error) {
 // FLOAT column. Nothing is ever rounded, and text never turns into a number.
 func assign(e Expr, at sql.Pos, col types.Column) (Expr, error) {
 	if isUntypedNull(e) {
+		if c := e.(*Const); c.param != nil {
+			return adopt(e, col.Type), nil
+		}
 		if col.NotNull {
 			return nil, errorf(at, "column %q cannot be NULL", col.Name)
 		}
-		return typedNull(col.Type), nil
+		return adopt(e, col.Type), nil
 	}
 	switch {
 	case e.Type() == col.Type:
@@ -447,7 +453,7 @@ func (b *binder) cond(e sql.Expr, sc *scope, clause string) (Expr, error) {
 		return nil, err
 	}
 	if isUntypedNull(x) {
-		return typedNull(types.Bool), nil
+		return adopt(x, types.Bool), nil
 	}
 	if x.Type() != types.Bool {
 		return nil, errorf(e.Start(), "%s must be a BOOL expression, found %s", clause, x.Type())
@@ -605,9 +611,11 @@ func (b *binder) expr(e sql.Expr, sc *scope) (Expr, error) {
 			return nil, err
 		}
 		if isUntypedNull(x) {
-			x = typedNull(types.Text)
+			x = adopt(x, types.Text)
 		}
 		return &IsNull{X: x, Negated: e.Negated}, nil
+	case *sql.Param:
+		return b.param(e)
 	case *sql.FuncCall:
 		return b.call(e, sc)
 	}
@@ -626,7 +634,7 @@ func (b *binder) unary(e *sql.UnaryExpr, sc *scope) (Expr, error) {
 		return &Unary{At: e.Start(), Op: sql.OpNot, X: x}, nil
 	}
 	if isUntypedNull(x) {
-		x = typedNull(types.Int)
+		x = adopt(x, types.Int)
 	}
 	if !numeric(x.Type()) {
 		return nil, errorf(e.Start(), "operator - is not defined for %s", x.Type())
@@ -681,7 +689,7 @@ func numeric(t types.Type) bool { return t == types.Int || t == types.Float }
 
 func boolArg(x Expr, op string, at sql.Pos) (Expr, error) {
 	if isUntypedNull(x) {
-		return typedNull(types.Bool), nil
+		return adopt(x, types.Bool), nil
 	}
 	if x.Type() != types.Bool {
 		return nil, errorf(at, "argument of %s must be BOOL, found %s", op, x.Type())
@@ -699,7 +707,7 @@ func typedNull(t types.Type) Expr { return &Const{Value: types.Null(t)} }
 // defaultNull gives an untyped NULL that nothing constrains the type TEXT.
 func defaultNull(e Expr) Expr {
 	if isUntypedNull(e) {
-		return typedNull(types.Text)
+		return adopt(e, types.Text)
 	}
 	return e
 }
@@ -710,11 +718,11 @@ func adaptNulls(l, r Expr) (Expr, Expr) {
 	lu, ru := isUntypedNull(l), isUntypedNull(r)
 	switch {
 	case lu && ru:
-		return typedNull(types.Int), typedNull(types.Int)
+		return adopt(l, types.Int), adopt(r, types.Int)
 	case lu:
-		return typedNull(r.Type()), r
+		return adopt(l, r.Type()), r
 	case ru:
-		return l, typedNull(l.Type())
+		return l, adopt(r, l.Type())
 	}
 	return l, r
 }

@@ -51,7 +51,7 @@ func (s *Session) Exec(src string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.run(st)
+	return s.run(st, nil)
 }
 
 // ExecScript runs statements separated by semicolons. The whole script is
@@ -104,7 +104,7 @@ func (s *Session) Close() error {
 func (s *Session) runAll(stmts []sql.Stmt) ([]*Result, error) {
 	var results []*Result
 	for i, st := range stmts {
-		res, err := s.run(st)
+		res, err := s.run(st, nil)
 		if err != nil {
 			return results, fmt.Errorf("statement %d: %w", i+1, err)
 		}
@@ -113,7 +113,7 @@ func (s *Session) runAll(stmts []sql.Stmt) ([]*Result, error) {
 	return results, nil
 }
 
-func (s *Session) run(st sql.Stmt) (*Result, error) {
+func (s *Session) run(st sql.Stmt, params *query.Params) (*Result, error) {
 	if s.closed {
 		return nil, ErrSessionClosed
 	}
@@ -126,9 +126,9 @@ func (s *Session) run(st sql.Stmt) (*Result, error) {
 		return s.rollback()
 	}
 	if s.tx != nil {
-		return s.runInTx(st)
+		return s.runInTx(st, params)
 	}
-	return s.db.runAuto(st)
+	return s.db.runAuto(st, params)
 }
 
 func (s *Session) begin() (*Result, error) {
@@ -192,12 +192,12 @@ func (s *Session) rollback() (*Result, error) {
 }
 
 // runInTx runs one statement inside the open transaction. The lock is held.
-func (s *Session) runInTx(st sql.Stmt) (*Result, error) {
+func (s *Session) runInTx(st sql.Stmt, params *query.Params) (*Result, error) {
 	db := s.db
 	if err := db.usable(); err != nil {
 		return nil, err
 	}
-	bound, err := query.Bind(query.NewCatalog(db.cat), st)
+	bound, err := query.BindParams(query.NewCatalog(db.cat), st, params)
 	if err != nil {
 		return nil, err
 	}

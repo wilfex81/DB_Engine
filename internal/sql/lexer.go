@@ -93,6 +93,8 @@ func (l *lexer) next() error {
 		return l.number(start)
 	case c == '\'':
 		return l.str(start)
+	case c == '$':
+		return l.param(start)
 	case c == '"' || c == '`':
 		return syntaxErrorf(start, "quoted identifiers are not supported")
 	}
@@ -109,6 +111,20 @@ func (l *lexer) next() error {
 	}
 	r, _ := utf8.DecodeRuneInString(l.src[l.i:])
 	return syntaxErrorf(start, "unexpected character %q", r)
+}
+
+// param reads $ follwed by digits.
+func (l *lexer) param(start Pos) error {
+	j := l.i + 1
+	for j < len(l.src) && isDigit(l.src[j]) {
+		j++
+	}
+	if j == l.i+1 {
+		return syntaxErrorf(start, "expected a number after $")
+	}
+	l.emit(ParamRef, l.src[l.i:j], start)
+	l.i = j
+	return nil
 }
 
 func (l *lexer) op(k Kind, n int, start Pos) {

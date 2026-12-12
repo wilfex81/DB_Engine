@@ -175,6 +175,9 @@ type conn struct {
 	sess *dbengine.Session
 	m    msgBuf
 	skip bool // after an unsupported message: ignore everything until Sync
+
+	stmts   map[string]*prepared
+	portals map[string]*portal
 }
 
 func (s *Server) handle(nc net.Conn) {
@@ -184,7 +187,9 @@ func (s *Server) handle(nc net.Conn) {
 			s.logf("connection from %s stopped by a bug: %v", nc.RemoteAddr(), r)
 		}
 	}()
-	c := &conn{s: s, nc: nc, r: bufio.NewReaderSize(nc, 32<<10), w: bufio.NewWriterSize(nc, 32<<10)}
+	c := &conn{s: s, nc: nc, r: bufio.NewReaderSize(nc, 32<<10),
+		w:     bufio.NewWriterSize(nc, 32<<10),
+		stmts: map[string]*prepared{}, portals: map[string]*portal{}}
 
 	_ = nc.SetDeadline(time.Now().Add(15 * time.Second))
 	user, ok := c.startup()
@@ -468,16 +473,29 @@ func (c *conn) loop() {
 			return
 		case 'S':
 			c.skip = false
+			if !c.sess.InTransaction() {
+				clear(c.portals) // portals end with the transaction
+			}
 			c.ready()
 			if c.flush() != nil {
 				return
 			}
-		case 'P', 'B', 'D', 'E', 'C', 'H', 'F':
-			c.errorMsg("ERROR", "0A000", "the extended query protocol is not supported yet: use the simple query protocol", 0)
-			c.skip = true
+		case 'P':
+			c.parse(payload)
+		case 'B':
+			c.bind(payload)
+		case 'D':
+			c.describe(payload)
+		case 'E':
+			c.execute(payload)
+		case 'C':
+			c.closeMsg(payload)
+		case 'H':
 			if c.flush() != nil {
 				return
 			}
+		case 'F':
+			c.fail("0A000", "the function call protocol is not supported")
 		default:
 			c.fatal("08P01", fmt.Sprintf("unexpected message type %q", typ))
 			return
@@ -660,7 +678,7 @@ func (c *conn) show(p piece) bool {
 		c.errorMsg("ERROR", "42704", fmt.Sprintf("unrecognized configuration parameter %q", name), 0)
 		return false
 	}
-	c.rowDescription([]string{name}, []int32{oidText}, []int16{-1})
+	c.rowDescription([]string{name}, []int32{oidText}, []int16{-1}, nil)
 	c.m.start('D')
 	c.m.i16(1)
 	c.m.i32(int32(len(val)))
@@ -670,7 +688,7 @@ func (c *conn) show(p piece) bool {
 	return true
 }
 
-func (c *conn) rowDescription(names []string, oids []int32, sizes []int16) {
+func (c *conn) rowDescription(names []string, oids []int32, sizes []int16, formats []int16) {
 	c.m.start('T')
 	c.m.i16(len(names))
 	for i, n := range names {
@@ -680,7 +698,11 @@ func (c *conn) rowDescription(names []string, oids []int32, sizes []int16) {
 		c.m.i32(oids[i])
 		c.m.i16(int(sizes[i]))
 		c.m.i32(-1) // type modifier
-		c.m.i16(0)  // text format
+		if i < len(formats) {
+			c.m.i16(int(formats[i]))
+		} else {
+			c.m.i16(0)
+		}
 	}
 	c.send(&c.m)
 }
@@ -740,20 +762,9 @@ func (c *conn) sendResult(res *dbengine.Result) {
 			names[i] = col.Name
 			oids[i], sizes[i] = typeInfo(col.Type)
 		}
-		c.rowDescription(names, oids, sizes)
+		c.rowDescription(names, oids, sizes, nil)
 		for _, row := range res.Rows {
-			c.m.start('D')
-			c.m.i16(len(row))
-			for _, v := range row {
-				if v.IsNull() {
-					c.m.i32(-1)
-					continue
-				}
-				s := cellText(v)
-				c.m.i32(int32(len(s)))
-				c.m.raw([]byte(s))
-			}
-			c.send(&c.m)
+			c.dataRow(row, nil)
 		}
 	}
 	c.complete(fixTag(res.Tag))

@@ -766,20 +766,6 @@ func (c *conn) sendResult(res *dbengine.Result) {
 		for _, row := range res.Rows {
 			c.dataRow(row, nil)
 		}
-		for _, row := range res.Rows {
-			c.m.start('D')
-			c.m.i16(len(row))
-			for _, v := range row {
-				if v.IsNull() {
-					c.m.i32(-1)
-					continue
-				}
-				s := cellText(v)
-				c.m.i32(int32(len(s)))
-				c.m.raw([]byte(s))
-			}
-			c.send(&c.m)
-		}
 	}
 	c.complete(fixTag(res.Tag))
 }

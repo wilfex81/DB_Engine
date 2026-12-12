@@ -221,6 +221,9 @@ func (b *binder) insert(s *sql.Insert) (Stmt, error) {
 // FLOAT column. Nothing is ever rounded, and text never turns into a number.
 func assign(e Expr, at sql.Pos, col types.Column) (Expr, error) {
 	if isUntypedNull(e) {
+		if c := e.(*Const); c.param != nil {
+			return adopt(e, col.Type), nil
+		}
 		if col.NotNull {
 			return nil, errorf(at, "column %q cannot be NULL", col.Name)
 		}

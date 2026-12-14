@@ -356,6 +356,10 @@ func (b *binder) selectStmt(s *sql.Select) (Stmt, error) {
 					name = strings.ToLower(call.Name) // count, sum, ...
 				} else if ref, ok := x.(*ColRef); ok {
 					name = ref.Name
+				} else if col, ok := it.Expr.(*sql.ColumnRef); ok {
+					if _, isConst := x.(*Const); isConst {
+						name = strings.ToLower(col.Name) // current_user and friends are named after the word
+					}
 				}
 			}
 			out.Items = append(out.Items, Item{Name: name, Expr: x})

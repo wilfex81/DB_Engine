@@ -26,6 +26,10 @@ func TestServerFunctions(t *testing.T) {
 	assert.Equal(t, sv("x"), res.Rows[0][0])
 	assert.True(t, res.Rows[0][1].IsNull())
 
+	res = mustS(t, s, "SELECT current_user, current_schema()")
+	assert.Equal(t, "current_user", res.Columns[0].Name)
+	assert.Equal(t, "current_schema", res.Columns[1].Name)
+
 	for sql, want := range map[string]string{
 		"SELECT current_setting('nope')": "unrecognized configuration parameter",
 		"SELECT version(1)":              "takes no arguments",

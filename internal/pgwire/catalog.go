@@ -126,15 +126,17 @@ func aliasOf(item string) string {
 		}
 		return m[2]
 	}
+	item = strings.TrimSpace(item)
 	if i := strings.LastIndex(item, "."); i >= 0 && i+1 < len(item) {
-		rest := item[i+1:]
-		ok := rest != ""
-		for k := 0; k < len(rest); k++ {
-			ok = ok && isIdentChar(rest[k])
+		item = item[i+1:]
+	}
+	if item != "" && (item[0] == '_' || item[0] >= 'a' && item[0] <= 'z' || item[0] >= 'A' && item[0] <= 'Z') {
+		for k := 1; k < len(item); k++ {
+			if !isIdentChar(item[k]) {
+				return "?column?"
+			}
 		}
-		if ok {
-			return rest
-		}
+		return item
 	}
 	return "?column?"
 }

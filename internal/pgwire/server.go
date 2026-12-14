@@ -178,6 +178,9 @@ type conn struct {
 
 	stmts   map[string]*prepared
 	portals map[string]*portal
+
+	user, database string
+	pid            int32
 }
 
 func (s *Server) handle(nc net.Conn) {
@@ -187,12 +190,11 @@ func (s *Server) handle(nc net.Conn) {
 			s.logf("connection from %s stopped by a bug: %v", nc.RemoteAddr(), r)
 		}
 	}()
-	c := &conn{s: s, nc: nc, r: bufio.NewReaderSize(nc, 32<<10),
-		w:     bufio.NewWriterSize(nc, 32<<10),
+	c := &conn{s: s, nc: nc, r: bufio.NewReaderSize(nc, 32<<10), w: bufio.NewWriterSize(nc, 32<<10),
 		stmts: map[string]*prepared{}, portals: map[string]*portal{}}
 
 	_ = nc.SetDeadline(time.Now().Add(15 * time.Second))
-	user, ok := c.startup()
+	user, dbname, ok := c.startup()
 	if !ok {
 		return
 	}
@@ -202,7 +204,15 @@ func (s *Server) handle(nc net.Conn) {
 	}
 	_ = nc.SetDeadline(time.Time{})
 
+	if dbname == "" {
+		dbname = user // as PostgreSQL does
+	}
+	var pid [4]byte
+	_, _ = rand.Read(pid[:])
+	c.user, c.database, c.pid = user, dbname, int32(binary.BigEndian.Uint32(pid[:])&0x7fffffff)
+
 	c.sess = s.db.NewSession()
+	c.sess.SetClient(user, dbname, int(c.pid))
 	defer c.sess.Close() // rolls back a transaction that is still open
 	c.greet(user)
 	c.loop()
@@ -281,37 +291,37 @@ func parseParams(b []byte) map[string]string {
 	return out
 }
 
-func (c *conn) startup() (string, bool) {
+func (c *conn) startup() (user, database string, ok bool) {
 	for {
 		var lenBuf [4]byte
 		if _, err := io.ReadFull(c.r, lenBuf[:]); err != nil {
-			return "", false
+			return "", "", false
 		}
 		n := int(binary.BigEndian.Uint32(lenBuf[:]))
 		if n < 8 || n > maxStartup {
 			c.fatal("08P01", "invalid startup packet length")
-			return "", false
+			return "", "", false
 		}
 		body := make([]byte, n-4)
 		if _, err := io.ReadFull(c.r, body); err != nil {
-			return "", false
+			return "", "", false
 		}
 		code := binary.BigEndian.Uint32(body[:4])
 		switch code {
 		case sslRequest, gssRequest:
 			_, _ = c.w.Write([]byte{'N'}) // not supported: the client goes on without it
 			if c.flush() != nil {
-				return "", false
+				return "", "", false
 			}
 			continue
 		case cancelRequest:
-			return "", false // there is nothing to cancel yet
+			return "", "", false // there is nothing to cancel yet
 		}
 
 		major, minor := code>>16, code&0xffff
 		if major != 3 {
 			c.fatal("0A000", fmt.Sprintf("unsupported frontend protocol %d.%d", major, minor))
-			return "", false
+			return "", "", false
 		}
 		params := parseParams(body[4:])
 		var unknown []string
@@ -329,12 +339,11 @@ func (c *conn) startup() (string, bool) {
 			}
 			c.send(&c.m)
 		}
-		user := params["user"]
-		if user == "" {
+		if params["user"] == "" {
 			c.fatal("28000", "no user name was given in the startup packet")
-			return "", false
+			return "", "", false
 		}
-		return user, true
+		return params["user"], params["database"], true
 	}
 }
 
@@ -399,20 +408,7 @@ func (c *conn) authenticate(user string) bool {
 	return true
 }
 
-var settings = map[string]string{
-	"server_version":              "13.0",
-	"server_encoding":             "UTF8",
-	"client_encoding":             "UTF8",
-	"standard_conforming_strings": "on",
-	"datestyle":                   "ISO, MDY",
-	"timezone":                    "UTC",
-	"integer_datetimes":           "on",
-	"intervalstyle":               "postgres",
-	"transaction_isolation":       "serializable",
-	"search_path":                 "public",
-	"max_identifier_length":       "63",
-	"is_superuser":                "off",
-}
+var settings = dbengine.ServerSettings
 
 // reported to every client at login, under the names that libpq expects
 var reported = []string{"server_version", "server_encoding", "client_encoding", "standard_conforming_strings",
@@ -434,11 +430,11 @@ func (c *conn) greet(user string) {
 	c.m.str(user)
 	c.send(&c.m)
 
-	var key [8]byte
-	_, _ = rand.Read(key[:])
+	var secret [4]byte
+	_, _ = rand.Read(secret[:])
 	c.m.start('K')
-	c.m.i32(int32(binary.BigEndian.Uint32(key[:4]) & 0x7fffffff))
-	c.m.i32(int32(binary.BigEndian.Uint32(key[4:])))
+	c.m.i32(c.pid)
+	c.m.i32(int32(binary.BigEndian.Uint32(secret[:])))
 	c.send(&c.m)
 	c.ready()
 	_ = c.flush()
@@ -615,7 +611,7 @@ func (c *conn) query(q string) bool {
 
 	// A syntax error anywhere stops the whole query before anything runs.
 	for _, p := range pieces {
-		if handledHere(p.word) {
+		if handledHere(p.word) || isCatalogQuery(p.sql) {
 			continue
 		}
 		if _, err := sql.ParseStatement(p.sql); err != nil {
@@ -657,6 +653,9 @@ func (c *conn) runPiece(p piece) bool {
 		return c.exec(p, "COMMIT", false)
 	case "ABORT":
 		return c.exec(p, "ROLLBACK", false)
+	}
+	if isCatalogQuery(p.sql) {
+		return c.runCatalog(p)
 	}
 	return c.exec(p, p.sql, true)
 }

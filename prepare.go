@@ -73,6 +73,7 @@ func (s *Session) Describe(src string, hints map[int]Type) (*Description, error)
 		return nil, fmt.Errorf("dbengine: a statement may have at most %d parameters", MaxParams)
 	}
 	p := query.NewParams(n)
+	p.Env = s.env()
 	for i, t := range hints {
 		p.SetType(i, t)
 	}

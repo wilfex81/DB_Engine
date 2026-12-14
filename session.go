@@ -148,6 +148,10 @@ func (s *Session) run(st sql.Stmt, params *query.Params) (*Result, error) {
 	case *sql.Rollback:
 		return s.rollback()
 	}
+	if params == nil {
+		params = query.NewParams(0)
+	}
+	params.Env = s.env()
 	if s.tx != nil {
 		return s.runInTx(st, params)
 	}

@@ -269,7 +269,7 @@ func (db *DB) Exec(src string) (*Result, error) {
 	if isTxnControl(s) {
 		return nil, ErrNeedSession
 	}
-	return db.runAuto(s, nil)
+	return (&Session{db: db}).run(s, nil)
 }
 
 // ExecScript runs statements separated by semicolons, in a session of its

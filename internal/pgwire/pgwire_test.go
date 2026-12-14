@@ -171,7 +171,7 @@ func (c *client) until(typ byte) []msg {
 func (c *client) startup(user string) {
 	c.t.Helper()
 	body := []byte{0, 3, 0, 0}
-	body = append(body, "user\x00"+user+"\x00database\x00pagedb\x00\x00"...)
+	body = append(body, "user\x00"+user+"\x00database\x00dbengine\x00\x00"...)
 	c.raw(frame(body))
 }
 

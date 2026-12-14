@@ -70,6 +70,9 @@ type Aggregation struct {
 // call binds an aggregate function call. Functions are all aggregates.
 func (b *binder) call(e *sql.FuncCall, sc *scope) (Expr, error) {
 	name := strings.ToLower(e.Name)
+	if x, ok, err := b.constFunc(e, sc); ok {
+		return x, err
+	}
 	fn, ok := aggFuncs[name]
 	if !ok {
 		return nil, errorf(e.Start(), "function %q does not exist", e.Name)

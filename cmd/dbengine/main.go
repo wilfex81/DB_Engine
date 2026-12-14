@@ -34,7 +34,7 @@ func run() int {
 	httpAddr := fs.String("http", "", "serve the web interface on this address, such as 127.0.0.1:8080")
 	serveAddr := fs.String("serve", "", "serve the PostgreSQL protocol on this address, such as 127.0.0.1:5432")
 	user := fs.String("user", "dbengine", "the user name for the PostgreSQL protocol")
-	pwEnv := fs.String("password-env", "PAGEDB_PASSWORD", "the environment variable that holds the password for the PostgreSQL protocol")
+	pwEnv := fs.String("password-env", "DBENGINE_PASSWORD", "the environment variable that holds the password for the PostgreSQL protocol")
 	idleTx := fs.Duration("idle-tx", 5*time.Minute, "roll back a transaction that is idle this long on the PostgreSQL protocol (0 never)")
 	pool := fs.Int("pool", 0, "pages kept in memory (default 1024, at least 8)")
 	noFlush := fs.Bool("no-autoflush", false, "do not sync the log at every commit: faster, but a crash can lose the last commits")

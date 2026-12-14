@@ -28,6 +28,7 @@ type prepared struct {
 	oids    []int32               // the type of each parameter as the client sees it
 	types   []dbengine.Type       // and as the engine sees it
 	desc    *dbengine.Description // set when the engine bound the statement
+	catalog bool
 }
 
 func (st *prepared) columns() []dbengine.Column {
@@ -198,6 +199,14 @@ func (c *conn) analyze(st *prepared, p piece, declared []int32) bool {
 	}
 
 	switch {
+	case isCatalogQuery(p.sql):
+		res, ok := c.catalogQuery(p.sql)
+		if !ok {
+			c.fail("0A000", catalogUnsupported)
+			return false
+		}
+		st.catalog = true
+		st.desc = &dbengine.Description{Columns: res.toResult().Columns}
 	case handledHere(p.word):
 		if p.word == "SHOW" {
 			name := strings.ToLower(strings.TrimSpace(p.sql[len("SHOW"):]))
@@ -525,6 +534,14 @@ func (c *conn) dataRow(row []dbengine.Value, formats []int16) {
 // runPrepared runs the statement of a portal. It reports its own errors.
 func (c *conn) runPrepared(p *portal) (*dbengine.Result, bool) {
 	st := p.stmt
+	if st.catalog {
+		res, ok := c.catalogQuery(st.piece.sql)
+		if !ok {
+			c.fail("0A000", catalogUnsupported)
+			return nil, false
+		}
+		return res.toResult(), true
+	}
 	switch st.piece.word {
 	case "SET", "RESET", "DEALLOCATE":
 		return &dbengine.Result{Tag: st.piece.word}, true

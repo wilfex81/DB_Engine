@@ -3,6 +3,7 @@ package dbengine
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/wilfex81/DB_Engine/internal/catalog"
 	"github.com/wilfex81/DB_Engine/internal/query"
@@ -34,9 +35,31 @@ var (
 // A statement that fails inside a transaction is taken back, and only it: the
 // transaction stays open. Close rolls back a transaction that is still open.
 type Session struct {
-	db     *DB
-	tx     *txn.Tx // the open transaction, or nill. While it is set, the session holds db.mu
-	closed bool
+	db             *DB
+	tx             *txn.Tx // the open transaction, or nill. While it is set, the session holds db.mu
+	closed         bool
+	user, database string // who the session belongs to, for current_user and current_database()
+	pid            int
+}
+
+// SetClient says who the session belongs to. It decides what the current_user,
+// current_database() and pg_backend_pid() answer.
+func (s *Session) SetClient(user, database string, pid int) {
+	s.user, s.database, s.pid = user, database, pid
+}
+
+func (s *Session) env() *query.Env {
+	user, database, pid := s.user, s.database, s.pid
+	if user == "" {
+		user = "dbengine"
+	}
+	if database == "" {
+		database = "dbengine"
+	}
+	if pid == 0 {
+		pid = os.Getpid()
+	}
+	return &query.Env{Version: VersionString(), Database: database, User: user, Schema: "public", PID: pid, Settings: ServerSettings}
 }
 
 // NewSession makes a session on the database.
@@ -125,6 +148,10 @@ func (s *Session) run(st sql.Stmt, params *query.Params) (*Result, error) {
 	case *sql.Rollback:
 		return s.rollback()
 	}
+	if params == nil {
+		params = query.NewParams(0)
+	}
+	params.Env = s.env()
 	if s.tx != nil {
 		return s.runInTx(st, params)
 	}

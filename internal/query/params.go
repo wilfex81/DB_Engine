@@ -18,6 +18,7 @@ type Params struct {
 	types  []types.Type
 	known  []bool
 	Values []types.Value // set to run the statement, nil to describe it
+	Env    *Env          // what the server says about itself, for version() and the like
 }
 
 func NewParams(n int) *Params {
